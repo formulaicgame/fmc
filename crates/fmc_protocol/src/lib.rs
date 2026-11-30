@@ -1,7 +1,16 @@
 mod network_message;
 
 pub mod messages;
+pub mod plugins;
 pub use network_message::{ClientBound, ServerBound};
+
+mod prelude {
+    #[cfg(feature = "bevy")]
+    pub use bevy_ecs::{message::Message, resource::Resource};
+
+    pub use fmc_protocol_derive::{ClientBound, ServerBound};
+    pub use serde::{Deserialize, Serialize};
+}
 
 /// Storage type of blocks.
 type BlockId = u16;
@@ -28,17 +37,8 @@ pub enum MessageType {
     LeftClick,
     RightClick,
     RenderDistance,
-    PlayerAabb,
-    PlayerCameraPosition,
-    PlayerCameraRotation,
-    PlayerPosition,
-    InterfaceEquipItem,
-    InterfaceInteraction,
-    InterfaceItemBoxUpdate,
-    InterfaceNodeVisibilityUpdate,
-    InterfaceTextInput,
-    InterfaceTextUpdate,
-    InterfaceVisibilityUpdate,
+    CameraPosition,
+    CameraRotation,
     GuiSetting,
     EnableClientAudio,
     Sound,

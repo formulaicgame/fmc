@@ -4,15 +4,17 @@ use bevy::{
     prelude::*,
     render::extract_component::{ExtractComponent, ExtractComponentPlugin},
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
+    world_serialization::WorldInstanceReady,
 };
 
 use fmc_protocol::messages;
+use smallvec::SmallVec;
 
 use crate::{
+    assets::models::Model,
     blocks::Blocks,
     game_state::GameState,
     networking::NetworkClient,
-    player::Head,
     settings::Settings,
     world::{BlockPosition, Chunk, Origin, WorldMap},
 };
@@ -26,7 +28,7 @@ impl Plugin for CameraPlugin {
                 rotate_camera,
                 fog,
                 handle_camera_rotation_from_server,
-                handle_camera_position_from_server,
+                stop_finished_animations,
                 update_render_distance.run_if(resource_changed::<Settings>),
             )
                 .run_if(in_state(GameState::Playing)),
@@ -40,6 +42,54 @@ pub struct MainCamera;
 
 #[derive(Component)]
 pub struct HudCamera;
+
+#[derive(Component, Default)]
+pub struct CameraModel;
+
+fn stop_finished_animations(mut players: Query<&mut AnimationPlayer, With<CameraModel>>) {
+    for mut player in players.iter_mut() {
+        let finished: SmallVec<[AnimationNodeIndex; 4]> = player
+            .playing_animations()
+            .filter(|(_, animation)| animation.is_finished())
+            .map(|(index, _)| *index)
+            .collect();
+
+        for index in finished {
+            player.stop(index);
+        }
+    }
+}
+
+pub(super) fn camera_model_bundle() -> impl Bundle {
+    (
+        CameraModel::default(),
+        Model::Asset(0),
+        WorldAssetRoot::default(),
+        AnimationPlayer::default(),
+        AnimationTransitions::default(),
+        AnimationGraphHandle::default(),
+        RenderLayers::layer(1),
+        Visibility::Hidden,
+    )
+}
+
+pub(super) fn on_camera_model_ready(
+    scene: On<WorldInstanceReady>,
+    mut commands: Commands,
+    children: Query<&Children>,
+    transforms: Query<&Transform, Without<RenderLayers>>,
+    mut visibility: Query<&mut Visibility>,
+) {
+    for entity in children.iter_descendants(scene.entity) {
+        if transforms.contains(entity) {
+            commands.entity(entity).insert(RenderLayers::layer(1));
+        }
+    }
+
+    if let Ok(mut visibility) = visibility.get_mut(scene.entity) {
+        *visibility = Visibility::Visible;
+    }
+}
 
 pub(super) fn camera_bundle(settings: &Settings) -> impl Bundle {
     (
@@ -85,7 +135,7 @@ pub(super) fn camera_bundle(settings: &Settings) -> impl Bundle {
 
 fn update_render_distance(
     settings: Res<Settings>,
-    mut projection_query: Query<&mut Projection, With<Head>>,
+    mut projection_query: Query<&mut Projection, With<MainCamera>>,
 ) {
     let mut projection = projection_query.single_mut().unwrap();
     let perspective_projection = match &mut *projection {
@@ -106,7 +156,7 @@ fn rotate_camera(
     settings: Res<Settings>,
     net: Res<NetworkClient>,
     mouse_motion: Res<AccumulatedMouseMotion>,
-    mut camera_query: Query<&mut Transform, With<Head>>,
+    mut camera_query: Query<&mut Transform, With<MainCamera>>,
 ) {
     if mouse_motion.delta != Vec2::ZERO {
         let mut transform = camera_query.single_mut().unwrap();
@@ -125,7 +175,7 @@ fn rotate_camera(
         transform.rotation =
             Quat::from_axis_angle(Vec3::Y, yaw) * Quat::from_axis_angle(Vec3::X, pitch);
 
-        net.send_message(messages::PlayerCameraRotation {
+        net.send_message(messages::CameraRotation {
             rotation: camera_query.single().unwrap().rotation,
         })
     }
@@ -133,23 +183,12 @@ fn rotate_camera(
 
 // Forced camera rotation by the server.
 fn handle_camera_rotation_from_server(
-    mut camera_rotation_events: MessageReader<messages::PlayerCameraRotation>,
-    mut camera_q: Query<&mut Transform, With<Head>>,
+    mut camera_rotation_events: MessageReader<messages::CameraRotation>,
+    mut camera_q: Query<&mut Transform, With<MainCamera>>,
 ) {
     for rotation_event in camera_rotation_events.read() {
         let mut transform = camera_q.single_mut().unwrap();
         transform.rotation = rotation_event.rotation;
-    }
-}
-
-// Forced camera position by the server
-fn handle_camera_position_from_server(
-    mut camera_position_events: MessageReader<messages::PlayerCameraPosition>,
-    mut camera_q: Query<&mut Transform, With<Head>>,
-) {
-    for position_event in camera_position_events.read() {
-        let mut transform = camera_q.single_mut().unwrap();
-        transform.translation = position_event.position;
     }
 }
 
@@ -158,7 +197,7 @@ fn fog(
     blocks: Res<Blocks>,
     mut camera_transform_query: Query<
         (&GlobalTransform, &Projection, &mut DistanceFog),
-        (With<Head>, Changed<GlobalTransform>),
+        (With<MainCamera>, Changed<GlobalTransform>),
     >,
     world_map: Res<WorldMap>,
 ) {

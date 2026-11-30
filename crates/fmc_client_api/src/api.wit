@@ -2,6 +2,11 @@ package fmc:api;
 
 // These structs are implemented in the glam crate
 interface math {
+    record vec2 {
+        x: f32,
+        y: f32
+    }
+
     record vec3 {
         x: f32,
         y: f32,
@@ -38,49 +43,151 @@ interface transform {
     }
 }
 
+interface camera {
+    use transform.{transform};
+
+    type model-asset-id = u32;
+
+    get-transform: func() -> transform;
+    set-transform: func(transform: transform);
+
+    set-model: func(asset: option<model-asset-id>);
+    set-model-transform: func(transform: transform);
+    play-model-animation: func(name: string, speed: f32, repeat: bool);
+    set-model-animation-speed: func(name: string, speed: f32);
+    model-animation-progress: func(name: string) -> f32;
+}
+
+interface input {
+    use math.{vec2};
+
+    enum key {
+        a, b, c, d, e, f, g, h, i, j, k, l, m,
+        n, o, p, q, r, s, t, u, v, w, x, y, z,
+        digit0, digit1, digit2, digit3, digit4,
+        digit5, digit6, digit7, digit8, digit9,
+        shift-left, shift-right, control-left, control-right,
+        alt-left, alt-right, super-left, super-right,
+        space, enter, tab, backspace, delete,
+        arrow-up, arrow-down, arrow-left, arrow-right,
+        f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12
+    }
+
+    record keyboard {
+        pressed: list<key>,
+        just-pressed: list<key>,
+        just-released: list<key>
+    }
+
+    enum mouse-button {
+        left,
+        right,
+        middle
+    }
+
+    record mouse {
+        pressed: list<mouse-button>,
+        just-pressed: list<mouse-button>,
+        just-released: list<mouse-button>,
+        position: option<vec2>
+    }
+}
+
+interface ui {
+    use math.{vec2};
+    use input.{mouse-button};
+
+    type node = u64;
+
+    record color {
+        r: f32,
+        g: f32,
+        b: f32,
+        a: f32
+    }
+
+    record node-transform {
+        translation: vec2,
+        scale: vec2,
+        rotation: f32
+    }
+
+    get: func(path: string) -> option<node>;
+    find: func(parent: node, path: string) -> option<node>;
+    spawn: func(parent: node, template: string) -> option<node>;
+    despawn: func(node: node);
+
+    set-visible: func(node: node, visible: bool);
+    set-text: func(node: node, text: string);
+    set-image: func(node: node, path: option<string>);
+    set-color: func(node: node, color: color);
+    set-transform: func(node: node, transform: node-transform);
+
+    open: func(interface-name: string);
+    close: func(interface-name: string);
+    subscribe: func(interface-name: string);
+
+    focus-textbox: func(node: node);
+    unfocus-textbox: func();
+
+    set-cursor-visible: func(visible: bool);
+
+    record target {
+        %interface: string,
+        node: node
+    }
+
+    record pointer {
+        target: option<target>,
+        button: mouse-button
+    }
+
+    record text-input {
+        target: target,
+        text: string
+    }
+
+    variant event {
+        pressed(pointer),
+        released(pointer),
+        entered(target),
+        left(target),
+        text-changed(text-input),
+        text-submitted(text-input),
+        focus(bool)
+    }
+}
+
 world plugin {
     use math.{vec3, i-vec3, d-quat};
     use transform.{transform};
+    use input.{key, keyboard, mouse-button, mouse};
+    use ui.{event};
 
     type block-id = u16;
     type block-state = u16;
     type model-id = u32;
     type entity = u64;
 
-    // TODO: The client can map keys, is it best to handle this only host side? Eventually the wasm
-    // should handle the interfaces which means it needs complete access to the keyboard anyways.
-    flags keys {
-       key-w,
-       key-a,
-       key-s,
-       key-d,
-       shift,
-       control,
-       space
-    }
-
-    record keyboard {
-        pressed: keys,
-        just-pressed: keys,
-        just-released: keys
-    }
-
     export init-plugin: func();
     export set-update-frequency: func() -> option<f32>;
     export update: func();
     export handle-server-data: func(data: list<u8>);
+    export handle-ui-event: func(event: event);
 
     import log: func(msg: string);
 
+    import send-server-data: func(data: list<u8>);
+    import enable-plugin: func(name: string);
+    import disable-plugin: func(name: string);
+
     import delta-time: func() -> f32;
 
-    import get-player-transform: func() -> transform;
-    import get-camera-transform: func() -> transform;
-
-    import set-player-transform: func(transform: transform);
-    import set-camera-transform: func(transform: transform);
+    import camera;
+    import ui;
 
     import get-keyboard: func() -> keyboard;
+    import get-mouse: func() -> mouse;
 
     /// Get the id of a block in the world map
     import get-block: func(block-position: i-vec3) -> option<block-id>;

@@ -42,14 +42,8 @@ impl Plugin for ClientPlugin {
             .add_message::<messages::ModelUpdateTransform>()
             .add_message::<messages::ModelColor>()
             .add_message::<messages::SpawnCustomModel>()
-            .add_message::<messages::PlayerAabb>()
-            .add_message::<messages::PlayerCameraPosition>()
-            .add_message::<messages::PlayerCameraRotation>()
-            .add_message::<messages::PlayerPosition>()
-            .add_message::<messages::InterfaceItemBoxUpdate>()
-            .add_message::<messages::InterfaceNodeVisibilityUpdate>()
-            .add_message::<messages::InterfaceTextUpdate>()
-            .add_message::<messages::InterfaceVisibilityUpdate>()
+            .add_message::<messages::CameraPosition>()
+            .add_message::<messages::CameraRotation>()
             .add_message::<messages::GuiSetting>()
             .add_message::<messages::EnableClientAudio>()
             .add_message::<messages::Sound>()
@@ -534,14 +528,8 @@ struct MessageWriters<'w> {
     model_update_transform: MessageWriter<'w, messages::ModelUpdateTransform>,
     spawn_custom_model: MessageWriter<'w, messages::SpawnCustomModel>,
     model_color: MessageWriter<'w, messages::ModelColor>,
-    player_aabb: MessageWriter<'w, messages::PlayerAabb>,
-    player_camera_position: MessageWriter<'w, messages::PlayerCameraPosition>,
-    player_camera_rotation: MessageWriter<'w, messages::PlayerCameraRotation>,
-    player_position: MessageWriter<'w, messages::PlayerPosition>,
-    interface_item_box_update: MessageWriter<'w, messages::InterfaceItemBoxUpdate>,
-    interface_node_visibility_update: MessageWriter<'w, messages::InterfaceNodeVisibilityUpdate>,
-    interface_text_update: MessageWriter<'w, messages::InterfaceTextUpdate>,
-    interface_visibility_update: MessageWriter<'w, messages::InterfaceVisibilityUpdate>,
+    camera_position: MessageWriter<'w, messages::CameraPosition>,
+    camera_rotation: MessageWriter<'w, messages::CameraRotation>,
     gui_setting: MessageWriter<'w, messages::GuiSetting>,
     enable_client_audio: MessageWriter<'w, messages::EnableClientAudio>,
     sound: MessageWriter<'w, messages::Sound>,
@@ -594,14 +582,8 @@ fn read_messages(net: ResMut<NetworkClient>, mut message_writers: MessageWriters
             ModelUpdateTransform => receive!(model_update_transform),
             SpawnCustomModel => receive!(spawn_custom_model),
             ModelColor => receive!(model_color),
-            PlayerAabb => receive!(player_aabb),
-            PlayerCameraPosition => receive!(player_camera_position),
-            PlayerCameraRotation => receive!(player_camera_rotation),
-            PlayerPosition => receive!(player_position),
-            InterfaceItemBoxUpdate => receive!(interface_item_box_update),
-            InterfaceNodeVisibilityUpdate => receive!(interface_node_visibility_update),
-            InterfaceTextUpdate => receive!(interface_text_update),
-            InterfaceVisibilityUpdate => receive!(interface_visibility_update),
+            CameraPosition => receive!(camera_position),
+            CameraRotation => receive!(camera_rotation),
             GuiSetting => receive!(gui_setting),
             EnableClientAudio => receive!(enable_client_audio),
             Sound => receive!(sound),

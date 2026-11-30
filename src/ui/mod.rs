@@ -5,12 +5,8 @@ use bevy::{
     window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowResized},
     winit::WINIT_WINDOWS,
 };
-use serde::Deserialize;
 
 use crate::settings::Settings;
-
-// TODO: This should not be part of the ui module, remnant from not wanting to expose the server module.
-mod hand;
 
 // The client gui
 mod client;
@@ -29,7 +25,6 @@ impl Plugin for UiPlugin {
         app.add_plugins((
             text_input::TextInputPlugin,
             client::GuiPlugin,
-            hand::HandPlugin,
             server::ServerInterfacesPlugin,
         ))
         .add_systems(Startup, scaling_setup)
@@ -37,14 +32,16 @@ impl Plugin for UiPlugin {
             Update,
             (
                 scale_ui.run_if(on_message::<WindowResized>.or_else(resource_changed::<Scale>)),
-                change_ui_state.run_if(state_changed::<client::GuiState>),
-                cursor_visibiltiy.run_if(resource_changed::<CursorVisibility>),
+                (
+                    update_input_focus,
+                    cursor_visibiltiy.run_if(resource_changed::<InputFocus>),
+                )
+                    .chain(),
             ),
         );
 
-        app.init_state::<UiState>()
-            .insert_resource(CursorVisibility::default())
-            .init_resource::<KeyboardFocus>();
+        app.init_resource::<InputFocus>()
+            .init_resource::<InterfaceCursor>();
 
         // TODO: It would be nice to overwrite bevy's default handle instead, so it never has to be
         // specified by an entity, but doing it increases compile time by a lot. Maybe because it
@@ -58,23 +55,16 @@ impl Plugin for UiPlugin {
     }
 }
 
-#[derive(States, PartialEq, Eq, Debug, Clone, Hash, Default)]
-enum UiState {
-    #[default]
-    // The client gui is shown
+#[derive(Resource, Default, PartialEq, Eq, Clone, Copy, Debug)]
+pub enum InputFocus {
     Gui,
-    // The interfaces provided by the server are shown
-    ServerInterfaces,
+    Interface,
+    #[default]
+    Game,
 }
 
-#[derive(Resource, Deserialize, Default, PartialEq, Eq, Clone, Copy, Debug)]
-pub enum KeyboardFocus {
-    // Keyboard focus is not taken
-    #[default]
-    None,
-    // Keyboard focus taken by an interface or the gui
-    Full,
-}
+#[derive(Resource, Default)]
+pub struct InterfaceCursor(pub bool);
 
 #[derive(Resource)]
 struct Scale {
@@ -131,32 +121,28 @@ fn scale_ui(mut bevy_ui_scale: ResMut<UiScale>, ui_scale: Res<Scale>, window: Qu
     bevy_ui_scale.0 = ui_scale.scale() * scale;
 }
 
-fn change_ui_state(
-    mut ui_state: ResMut<NextState<UiState>>,
+fn update_input_focus(
     gui_state: Res<State<client::GuiState>>,
-    mut cursor_visibility: ResMut<CursorVisibility>,
+    interface_cursor: Res<InterfaceCursor>,
+    mut input_focus: ResMut<InputFocus>,
 ) {
-    if *gui_state.get() == client::GuiState::None {
-        cursor_visibility.gui = false;
-        ui_state.set(UiState::ServerInterfaces);
+    let focus = if *gui_state.get() != client::GuiState::None {
+        InputFocus::Gui
+    } else if interface_cursor.0 {
+        InputFocus::Interface
     } else {
-        cursor_visibility.gui = true;
-        ui_state.set(UiState::Gui);
-    }
-}
+        InputFocus::Game
+    };
 
-#[derive(Resource, Default)]
-struct CursorVisibility {
-    gui: bool,
-    server: bool,
+    input_focus.set_if_neq(focus);
 }
 
 fn cursor_visibiltiy(
     mut window: Single<&mut Window, With<PrimaryWindow>>,
     mut cursor: Single<&mut CursorOptions, With<PrimaryWindow>>,
-    cursor_visibility: Res<CursorVisibility>,
+    input_focus: Res<InputFocus>,
 ) {
-    let should_be_visible = cursor_visibility.gui || cursor_visibility.server;
+    let should_be_visible = *input_focus != InputFocus::Game;
 
     if should_be_visible && !cursor.visible {
         cursor.visible = true;

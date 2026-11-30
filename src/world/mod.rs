@@ -2,7 +2,7 @@ use std::ops::{Add, AddAssign, Sub, SubAssign};
 
 use bevy::{math::DVec3, prelude::*};
 
-use crate::{game_state::GameState, player::Head};
+use crate::{game_state::GameState, player::camera::MainCamera};
 
 mod chunk;
 mod chunk_manager;
@@ -212,7 +212,7 @@ impl SubAssign<IVec3> for BlockPosition {
 pub fn update_origin(
     mut origin: ResMut<Origin>,
     mut positions: ParamSet<(
-        Query<&GlobalTransform, (Changed<GlobalTransform>, With<Head>)>,
+        Query<&GlobalTransform, (Changed<GlobalTransform>, With<MainCamera>)>,
         Query<&mut Transform, With<MovesWithOrigin>>,
     )>,
 ) {

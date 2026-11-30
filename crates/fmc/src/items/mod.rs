@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::bevy::prelude::*;
 use serde::{Deserialize, Serialize};
@@ -68,6 +68,7 @@ fn load_items(database: Res<Database>, mut item_config_events: MessageWriter<Ite
             *id,
             ItemConfig {
                 stack_size: config_json.stack_size,
+                tags: config_json.tags,
             },
         );
 
@@ -84,11 +85,14 @@ fn load_items(database: Res<Database>, mut item_config_events: MessageWriter<Ite
 pub(crate) struct ItemConfig {
     /// The max amount a stack of this item can store
     pub stack_size: u32,
+    pub tags: HashSet<String>,
 }
 
 #[derive(Deserialize)]
 struct ItemConfigJson {
     stack_size: u32,
+    #[serde(default)]
+    tags: HashSet<String>,
 }
 
 /// Names and configs of all the items in the game.
@@ -118,28 +122,41 @@ impl Items {
     }
 }
 
+// TODO: It doesn't quite make sense to define items in the library. Games want to add their own
+// fields, not add them through "properties". Yet, to have ItemStack here, we need Item. We want
+// ItemStack because it can be constructed through the Items static(very convenient!). That means we
+// need to store some specific config values about items and suddenly they are defined to be a very
+// specific thing. Either items are a completely defined thing the library provides and the interface is
+// defined entirely here, or, we move it all over to the game, or maybe some middle ground is
+// possible, Item<Properties>, trait Item + ItemStack<S: Item>?
 #[derive(Serialize, Deserialize, Clone, Debug)]
 pub struct Item {
     pub id: ItemId,
     /// Unique properties of the item. Separate from the shared properties of the ItemConfig.
-    pub properties: serde_json::Value,
+    pub properties: HashMap<String, String>,
 }
 
 impl Item {
     pub fn new(id: ItemId) -> Self {
         return Self {
             id,
-            properties: serde_json::Value::default(),
+            properties: HashMap::new(),
         };
+    }
+
+    pub fn tags(&self) -> &'static HashSet<String> {
+        &Items::get().get_config(&self.id).tags
+    }
+
+    pub fn has_tag(&self, tag: &str) -> bool {
+        self.tags().contains(tag)
     }
 }
 
 // Items with unique properties are incapabale of being equal to other items.
 impl PartialEq for Item {
     fn eq(&self, other: &Self) -> bool {
-        self.id == other.id
-            && self.properties == serde_json::Value::Null
-            && other.properties == serde_json::Value::Null
+        self.id == other.id && self.properties.is_empty() && other.properties.is_empty()
     }
 }
 

@@ -1,12 +1,16 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use bevy::{
+    animation::RepeatAnimation,
     camera::primitives::Aabb,
     ecs::message::MessageCursor,
+    gltf::Gltf,
     math::{Mat3A, Vec3A},
+    picking::pointer::PointerButton,
     prelude::*,
+    window::{CursorOptions, PrimaryWindow},
 };
-use fmc_protocol::messages;
+use fmc_protocol::{messages, plugins::PluginId};
 use wasmtime::{
     Engine, Store,
     component::{HasSelf, Linker},
@@ -17,9 +21,16 @@ use crate::{
     game_state::GameState,
     models::ModelEntities,
     networking::NetworkClient,
-    player::{Head, Player},
+    player::camera::{CameraModel, MainCamera},
     settings::Settings,
-    ui::KeyboardFocus,
+    ui::{
+        InputFocus, InterfaceCursor,
+        server::{
+            Interface, InterfaceEvent, InterfaceNode, InterfaceTarget, InterfaceVisibilityEvent,
+            Interfaces, find_node, get_node, spawn_template,
+        },
+        text_input::{TextBox, TextBoxFocus},
+    },
     world::{BlockPosition, Origin, WorldMap},
 };
 
@@ -36,9 +47,10 @@ impl Plugin for WasmPlugin {
             engine,
             store,
             linker,
-            enabled: HashMap::new(),
-            disabled: HashMap::new(),
+            plugins: HashMap::new(),
             keyboard: wit::Keyboard::empty(),
+            mouse: wit::Mouse::empty(),
+            input_blocked: false,
         });
 
         app.add_systems(
@@ -64,8 +76,7 @@ pub(super) fn load_plugins(host: ResMut<WasmHost>, net: Res<NetworkClient>) {
 
     // Needed for split borrowing
     let host = host.into_inner();
-    host.enabled.clear();
-    host.disabled.clear();
+    host.plugins.clear();
     host.store = Store::new(&host.engine, WasmState::default());
 
     for dir_entry in directory {
@@ -81,10 +92,12 @@ pub(super) fn load_plugins(host: ResMut<WasmHost>, net: Res<NetworkClient>) {
             }
         };
 
-        let plugin_name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let id = PluginId::new(&path.file_stem().unwrap().to_string_lossy());
 
         let component = wasmtime::component::Component::from_file(&host.engine, path).unwrap();
         let plugin = wit::Plugin::instantiate(&mut host.store, &component, &host.linker).unwrap();
+
+        host.store.data_mut().current_plugin = id;
 
         // TODO: Assuming no error
         plugin.call_init_plugin(&mut host.store).unwrap();
@@ -95,9 +108,10 @@ pub(super) fn load_plugins(host: ResMut<WasmHost>, net: Res<NetworkClient>) {
             .unwrap()
             .map(|freq| Timer::from_seconds(freq, TimerMode::Repeating));
 
-        host.disabled.insert(
-            plugin_name,
+        host.plugins.insert(
+            id,
             Instance {
+                enabled: false,
                 plugin,
                 update_frequency,
             },
@@ -105,39 +119,72 @@ pub(super) fn load_plugins(host: ResMut<WasmHost>, net: Res<NetworkClient>) {
     }
 }
 
-// TODO: Even though dependencies are -O3 optimized in debug running the player physics still
+// TODO: Even though dependencies are -O3 optimized in debug, running the player physics still
 // jump from ~300 micros to ~30 when going from debug to release. What causes this?
-fn run_plugins(world: &mut World, mut data_cursor: Local<MessageCursor<messages::PluginData>>) {
+fn run_plugins(
+    world: &mut World,
+    mut data_cursor: Local<MessageCursor<messages::PluginData>>,
+    mut interface_cursor: Local<MessageCursor<InterfaceEvent>>,
+) {
     let mut host = world.remove_resource::<WasmHost>().unwrap();
     let data_events = world
         .remove_resource::<Messages<messages::PluginData>>()
         .unwrap();
+    let interface_events = world.remove_resource::<Messages<InterfaceEvent>>().unwrap();
 
     let state = host.store.data_mut();
     state._world = Some(world as *mut World);
 
     for plugin_data in data_cursor.read(&data_events) {
-        let Some(plugin) = host.enabled.get(&plugin_data.plugin) else {
+        let Some((id, plugin)) = plugin_data
+            .plugin()
+            .and_then(|id| host.plugins.get_key_value(&id))
+            .filter(|(_, plugin)| plugin.enabled)
+        else {
             error!(
-                "Received data for plugin with name '{}', but there is no plugin by that name",
-                &plugin_data.plugin
+                "Received data for plugin with id '{:?}', but there is no enabled plugin with that id",
+                plugin_data.plugin()
             );
             continue;
         };
 
+        host.store.data_mut().current_plugin = *id;
         plugin
             .plugin
             .call_handle_server_data(&mut host.store, &plugin_data.data)
             .unwrap();
     }
 
-    host.update_keyboard(world);
+    for interface_event in interface_cursor.read(&interface_events) {
+        host.send_ui_event(
+            interface_event.interface_name(),
+            &wit_event(interface_event),
+        );
+    }
+
+    let input_blocked = *world.resource::<InputFocus>() == InputFocus::Gui
+        || world
+            .query_filtered::<(), With<TextBoxFocus>>()
+            .iter(world)
+            .next()
+            .is_some();
+
+    if input_blocked != host.input_blocked {
+        host.input_blocked = input_blocked;
+        host.send_ui_event(None, &wit::Event::Focus(!input_blocked));
+    }
+
+    host.update_keyboard(world, input_blocked);
+    host.update_mouse(world, input_blocked);
 
     let time = world.get_resource::<Time>().unwrap();
-    for plugin in host.enabled.values_mut() {
+    for (id, plugin) in host.plugins.iter_mut().filter(|(_, plugin)| plugin.enabled) {
+        host.store.data_mut().current_plugin = *id;
+
         // Reset keyboard in case previous plugin had fixed update frequency and cleared the
         // just_pressed/released.
-        host.store.data_mut().keyboard = host.keyboard;
+        host.store.data_mut().keyboard = host.keyboard.clone();
+        host.store.data_mut().mouse = host.mouse.clone();
 
         if let Some(timer) = &mut plugin.update_frequency {
             host.store.data_mut().delta_time =
@@ -151,8 +198,13 @@ fn run_plugins(world: &mut World, mut data_cursor: Local<MessageCursor<messages:
                 // On any subsequent run we clear all just_pressed/just_released so they don't
                 // get handled twice.
                 host.store.data_mut().keyboard = wit::Keyboard {
-                    pressed: host.keyboard.pressed,
+                    pressed: host.keyboard.pressed.clone(),
                     ..wit::Keyboard::empty()
+                };
+                host.store.data_mut().mouse = wit::Mouse {
+                    pressed: host.mouse.pressed.clone(),
+                    position: host.mouse.position,
+                    ..wit::Mouse::empty()
                 };
             }
         } else {
@@ -161,26 +213,71 @@ fn run_plugins(world: &mut World, mut data_cursor: Local<MessageCursor<messages:
         }
     }
 
+    for (name, enabled) in std::mem::take(&mut host.store.data_mut().plugin_activations) {
+        if let Some(plugin) = host.plugins.get_mut(&PluginId::new(&name)) {
+            plugin.enabled = enabled;
+        }
+    }
+
     world.insert_resource(data_events);
+    world.insert_resource(interface_events);
     world.insert_resource(host);
+}
+
+impl From<&InterfaceTarget> for wit::fmc::api::ui::Target {
+    fn from(target: &InterfaceTarget) -> Self {
+        Self {
+            interface: target.interface.clone(),
+            node: target.node.to_bits(),
+        }
+    }
+}
+
+fn wit_event(event: &InterfaceEvent) -> wit::Event {
+    use wit::fmc::api::ui::{Pointer, TextInput};
+
+    fn button(button: &PointerButton) -> wit::MouseButton {
+        match button {
+            PointerButton::Primary => wit::MouseButton::Left,
+            PointerButton::Secondary => wit::MouseButton::Right,
+            PointerButton::Middle => wit::MouseButton::Middle,
+        }
+    }
+
+    match event {
+        InterfaceEvent::Pressed { target, button: b } => wit::Event::Pressed(Pointer {
+            target: target.as_ref().map(Into::into),
+            button: button(b),
+        }),
+        InterfaceEvent::Released { target, button: b } => wit::Event::Released(Pointer {
+            target: target.as_ref().map(Into::into),
+            button: button(b),
+        }),
+        InterfaceEvent::Entered(target) => wit::Event::Entered(target.into()),
+        InterfaceEvent::Left(target) => wit::Event::Left(target.into()),
+        InterfaceEvent::TextChanged { target, text } => wit::Event::TextChanged(TextInput {
+            target: target.into(),
+            text: text.clone(),
+        }),
+        InterfaceEvent::TextSubmitted { target, text } => wit::Event::TextSubmitted(TextInput {
+            target: target.into(),
+            text: text.clone(),
+        }),
+    }
 }
 
 fn plugin_activation(
     mut wasm_host: ResMut<WasmHost>,
-    mut plugins_events: MessageReader<messages::Plugin>,
+    mut plugin_events: MessageReader<messages::Plugin>,
 ) {
-    for event in plugins_events.read() {
-        match event {
-            messages::Plugin::Enable(name) => {
-                if let Some((name, instance)) = wasm_host.disabled.remove_entry(name) {
-                    wasm_host.enabled.insert(name, instance);
-                }
-            }
-            messages::Plugin::Disable(name) => {
-                if let Some((name, instance)) = wasm_host.enabled.remove_entry(name) {
-                    wasm_host.disabled.insert(name, instance);
-                }
-            }
+    for event in plugin_events.read() {
+        let (id, enabled) = match event {
+            messages::Plugin::Enable(id) => (id, true),
+            messages::Plugin::Disable(id) => (id, false),
+        };
+
+        if let Some(plugin) = wasm_host.plugins.get_mut(id) {
+            plugin.enabled = enabled;
         }
     }
 }
@@ -192,6 +289,15 @@ mod wit {
     // TODO: I'd like to just use bevy's types, but it complains about traits that are not derived,
     // maybe the foreign type constraint?
     use self::fmc::api::math::*;
+
+    impl From<bevy::math::Vec2> for Vec2 {
+        fn from(value: bevy::math::Vec2) -> Self {
+            Vec2 {
+                x: value.x,
+                y: value.y,
+            }
+        }
+    }
 
     impl From<bevy::math::IVec3> for IVec3 {
         fn from(value: bevy::math::IVec3) -> Self {
@@ -267,6 +373,7 @@ mod wit {
 }
 
 struct Instance {
+    enabled: bool,
     plugin: wit::Plugin,
     update_frequency: Option<Timer>,
 }
@@ -276,56 +383,193 @@ pub(super) struct WasmHost {
     engine: Engine,
     store: Store<WasmState>,
     linker: Linker<WasmState>,
-    enabled: HashMap<String, Instance>,
-    disabled: HashMap<String, Instance>,
+    plugins: HashMap<PluginId, Instance>,
     keyboard: wit::Keyboard,
+    mouse: wit::Mouse,
+    input_blocked: bool,
 }
 
 impl WasmHost {
-    fn update_keyboard(&mut self, world: &World) {
-        fn to_keys(key_codes: impl Iterator<Item = &KeyCode>) -> wit::Keys {
-            key_codes.fold(wit::Keys::empty(), |keys, key_code| {
-                keys | match key_code {
-                    KeyCode::KeyW => wit::Keys::KEY_W,
-                    KeyCode::KeyA => wit::Keys::KEY_A,
-                    KeyCode::KeyS => wit::Keys::KEY_S,
-                    KeyCode::KeyD => wit::Keys::KEY_D,
-                    KeyCode::Space => wit::Keys::SPACE,
-                    KeyCode::ShiftLeft | KeyCode::ShiftRight => wit::Keys::SHIFT,
-                    KeyCode::ControlLeft | KeyCode::ControlRight => wit::Keys::CONTROL,
-                    _ => wit::Keys::empty(),
-                }
-            })
+    fn send_ui_event(&mut self, interface_name: Option<&str>, event: &wit::Event) {
+        for (id, plugin) in self.plugins.iter().filter(|(_, plugin)| plugin.enabled) {
+            let subscribed = self
+                .store
+                .data()
+                .subscriptions
+                .get(id)
+                .is_some_and(|interfaces| match interface_name {
+                    Some(interface_name) => interfaces.contains(interface_name),
+                    None => !interfaces.is_empty(),
+                });
+            if !subscribed {
+                continue;
+            }
+
+            self.store.data_mut().current_plugin = *id;
+            plugin
+                .plugin
+                .call_handle_ui_event(&mut self.store, event)
+                .unwrap();
         }
+    }
 
-        let previous = self.keyboard.pressed;
-
-        let (pressed, input_just_pressed, input_just_released) =
-            if *world.resource::<KeyboardFocus>() == KeyboardFocus::Full {
-                (wit::Keys::empty(), wit::Keys::empty(), wit::Keys::empty())
-            } else {
-                let input = world.resource::<ButtonInput<KeyCode>>();
-                (
-                    to_keys(input.get_pressed()),
-                    to_keys(input.get_just_pressed()),
-                    to_keys(input.get_just_released()),
-                )
+    fn update_keyboard(&mut self, world: &World, input_blocked: bool) {
+        fn to_key(key_code: &KeyCode) -> Option<wit::Key> {
+            let key = match key_code {
+                KeyCode::KeyA => wit::Key::A,
+                KeyCode::KeyB => wit::Key::B,
+                KeyCode::KeyC => wit::Key::C,
+                KeyCode::KeyD => wit::Key::D,
+                KeyCode::KeyE => wit::Key::E,
+                KeyCode::KeyF => wit::Key::F,
+                KeyCode::KeyG => wit::Key::G,
+                KeyCode::KeyH => wit::Key::H,
+                KeyCode::KeyI => wit::Key::I,
+                KeyCode::KeyJ => wit::Key::J,
+                KeyCode::KeyK => wit::Key::K,
+                KeyCode::KeyL => wit::Key::L,
+                KeyCode::KeyM => wit::Key::M,
+                KeyCode::KeyN => wit::Key::N,
+                KeyCode::KeyO => wit::Key::O,
+                KeyCode::KeyP => wit::Key::P,
+                KeyCode::KeyQ => wit::Key::Q,
+                KeyCode::KeyR => wit::Key::R,
+                KeyCode::KeyS => wit::Key::S,
+                KeyCode::KeyT => wit::Key::T,
+                KeyCode::KeyU => wit::Key::U,
+                KeyCode::KeyV => wit::Key::V,
+                KeyCode::KeyW => wit::Key::W,
+                KeyCode::KeyX => wit::Key::X,
+                KeyCode::KeyY => wit::Key::Y,
+                KeyCode::KeyZ => wit::Key::Z,
+                KeyCode::Digit0 => wit::Key::Digit0,
+                KeyCode::Digit1 => wit::Key::Digit1,
+                KeyCode::Digit2 => wit::Key::Digit2,
+                KeyCode::Digit3 => wit::Key::Digit3,
+                KeyCode::Digit4 => wit::Key::Digit4,
+                KeyCode::Digit5 => wit::Key::Digit5,
+                KeyCode::Digit6 => wit::Key::Digit6,
+                KeyCode::Digit7 => wit::Key::Digit7,
+                KeyCode::Digit8 => wit::Key::Digit8,
+                KeyCode::Digit9 => wit::Key::Digit9,
+                KeyCode::ShiftLeft => wit::Key::ShiftLeft,
+                KeyCode::ShiftRight => wit::Key::ShiftRight,
+                KeyCode::ControlLeft => wit::Key::ControlLeft,
+                KeyCode::ControlRight => wit::Key::ControlRight,
+                KeyCode::AltLeft => wit::Key::AltLeft,
+                KeyCode::AltRight => wit::Key::AltRight,
+                KeyCode::SuperLeft => wit::Key::SuperLeft,
+                KeyCode::SuperRight => wit::Key::SuperRight,
+                KeyCode::Space => wit::Key::Space,
+                KeyCode::Enter => wit::Key::Enter,
+                KeyCode::Tab => wit::Key::Tab,
+                KeyCode::Backspace => wit::Key::Backspace,
+                KeyCode::Delete => wit::Key::Delete,
+                KeyCode::ArrowUp => wit::Key::ArrowUp,
+                KeyCode::ArrowDown => wit::Key::ArrowDown,
+                KeyCode::ArrowLeft => wit::Key::ArrowLeft,
+                KeyCode::ArrowRight => wit::Key::ArrowRight,
+                KeyCode::F1 => wit::Key::F1,
+                KeyCode::F2 => wit::Key::F2,
+                KeyCode::F3 => wit::Key::F3,
+                KeyCode::F4 => wit::Key::F4,
+                KeyCode::F5 => wit::Key::F5,
+                KeyCode::F6 => wit::Key::F6,
+                KeyCode::F7 => wit::Key::F7,
+                KeyCode::F8 => wit::Key::F8,
+                KeyCode::F9 => wit::Key::F9,
+                KeyCode::F10 => wit::Key::F10,
+                KeyCode::F11 => wit::Key::F11,
+                KeyCode::F12 => wit::Key::F12,
+                _ => return None,
             };
 
+            Some(key)
+        }
+
+        let (pressed, input_just_pressed, input_just_released) = if input_blocked {
+            (Vec::new(), Vec::new(), Vec::new())
+        } else {
+            let input = world.resource::<ButtonInput<KeyCode>>();
+            (
+                input.get_pressed().filter_map(to_key).collect(),
+                input.get_just_pressed().filter_map(to_key).collect(),
+                input.get_just_released().filter_map(to_key).collect(),
+            )
+        };
+
         self.keyboard = wit::Keyboard {
+            just_pressed: difference(&pressed, &input_just_pressed, &self.keyboard.pressed),
+            just_released: difference(&self.keyboard.pressed, &input_just_released, &pressed),
             pressed,
-            just_pressed: (pressed | input_just_pressed) & !previous,
-            just_released: (previous | input_just_released) & !pressed,
         };
     }
+
+    fn update_mouse(&mut self, world: &mut World, input_blocked: bool) {
+        fn to_button(button: &MouseButton) -> Option<wit::MouseButton> {
+            match button {
+                MouseButton::Left => Some(wit::MouseButton::Left),
+                MouseButton::Right => Some(wit::MouseButton::Right),
+                MouseButton::Middle => Some(wit::MouseButton::Middle),
+                _ => None,
+            }
+        }
+
+        let (pressed, input_just_pressed, input_just_released) = if input_blocked {
+            (Vec::new(), Vec::new(), Vec::new())
+        } else {
+            let input = world.resource::<ButtonInput<MouseButton>>();
+            (
+                input.get_pressed().filter_map(to_button).collect(),
+                input.get_just_pressed().filter_map(to_button).collect(),
+                input.get_just_released().filter_map(to_button).collect(),
+            )
+        };
+
+        let ui_scale = world.resource::<UiScale>().0;
+        let position = world
+            .query_filtered::<(&Window, &CursorOptions), With<PrimaryWindow>>()
+            .single(world)
+            .ok()
+            .filter(|(_, cursor)| cursor.visible)
+            .and_then(|(window, _)| window.cursor_position())
+            .map(|position| wit::fmc::api::math::Vec2::from(position / ui_scale));
+
+        self.mouse = wit::Mouse {
+            just_pressed: difference(&pressed, &input_just_pressed, &self.mouse.pressed),
+            just_released: difference(&self.mouse.pressed, &input_just_released, &pressed),
+            pressed,
+            position,
+        };
+    }
+}
+
+fn difference<T: PartialEq + Copy>(current: &[T], new: &[T], previous: &[T]) -> Vec<T> {
+    current
+        .iter()
+        .chain(new.iter().filter(|item| !current.contains(item)))
+        .filter(|item| !previous.contains(item))
+        .copied()
+        .collect()
 }
 
 impl wit::Keyboard {
     fn empty() -> Self {
         Self {
-            pressed: wit::Keys::empty(),
-            just_pressed: wit::Keys::empty(),
-            just_released: wit::Keys::empty(),
+            pressed: Vec::new(),
+            just_pressed: Vec::new(),
+            just_released: Vec::new(),
+        }
+    }
+}
+
+impl wit::Mouse {
+    fn empty() -> Self {
+        Self {
+            pressed: Vec::new(),
+            just_pressed: Vec::new(),
+            just_released: Vec::new(),
+            position: None,
         }
     }
 }
@@ -333,6 +577,10 @@ impl wit::Keyboard {
 struct WasmState {
     delta_time: f32,
     keyboard: wit::Keyboard,
+    mouse: wit::Mouse,
+    current_plugin: PluginId,
+    subscriptions: HashMap<PluginId, HashSet<String>>,
+    plugin_activations: Vec<(String, bool)>,
     _world: Option<*mut World>,
 }
 
@@ -341,6 +589,10 @@ impl Default for WasmState {
         Self {
             delta_time: 0.0,
             keyboard: wit::Keyboard::empty(),
+            mouse: wit::Mouse::empty(),
+            current_plugin: PluginId::INVALID,
+            subscriptions: HashMap::new(),
+            plugin_activations: Vec::new(),
             _world: None,
         }
     }
@@ -357,25 +609,14 @@ unsafe impl Send for WasmState {}
 unsafe impl Sync for WasmState {}
 impl wit::fmc::api::math::Host for WasmState {}
 impl wit::fmc::api::transform::Host for WasmState {}
+impl wit::fmc::api::input::Host for WasmState {}
 
-impl wit::PluginImports for WasmState {
-    fn log(&mut self, message: String) {
-        info!(message);
-    }
-
-    fn delta_time(&mut self) -> f32 {
-        self.delta_time
-    }
-
-    fn get_keyboard(&mut self) -> wit::Keyboard {
-        self.keyboard
-    }
-
-    fn get_player_transform(&mut self) -> wit::Transform {
+impl wit::fmc::api::camera::Host for WasmState {
+    fn get_transform(&mut self) -> wit::Transform {
         let def = Transform::default();
         let transform = self
             .world()
-            .query_filtered::<&Transform, With<Player>>()
+            .query_filtered::<&Transform, With<MainCamera>>()
             .single(self.world());
 
         let transform = if let Ok(t) = transform {
@@ -391,10 +632,10 @@ impl wit::PluginImports for WasmState {
         }
     }
 
-    fn set_player_transform(&mut self, new_transform: wit::Transform) {
+    fn set_transform(&mut self, new_transform: wit::Transform) {
         let Ok(mut transform) = self
             .world()
-            .query_filtered::<&mut Transform, With<Player>>()
+            .query_filtered::<&mut Transform, With<MainCamera>>()
             .single_mut(self.world())
         else {
             return;
@@ -405,38 +646,388 @@ impl wit::PluginImports for WasmState {
         transform.scale = new_transform.scale.into();
     }
 
-    fn get_camera_transform(&mut self) -> wit::Transform {
-        let def = GlobalTransform::default();
-        let transform = self
-            .world()
-            .query_filtered::<&GlobalTransform, With<Head>>()
-            .single(self.world());
-
-        let transform = if let Ok(t) = transform {
-            t
-        } else {
-            warn!("default");
-            &def
+    fn set_model(&mut self, asset: Option<u32>) {
+        let Some(entity) = self.camera_model() else {
+            return;
         };
-        wit::Transform {
-            translation: transform.translation().into(),
-            rotation: transform.rotation().into(),
-            scale: transform.scale().into(),
+
+        let world = self.world();
+        let Some(asset) = asset else {
+            world
+                .entity_mut(entity)
+                .insert((WorldAssetRoot::default(), Visibility::Hidden));
+            world.get_mut::<AnimationPlayer>(entity).unwrap().stop_all();
+            return;
+        };
+
+        let Some((scene, animation_graph)) = world
+            .resource::<Models>()
+            .get_config(&asset)
+            .and_then(|config| {
+                let gltf = world.resource::<Assets<Gltf>>().get(&config.gltf_handle)?;
+                Some((gltf.scenes.first()?.clone(), config.animation_graph.clone()))
+            })
+        else {
+            return;
+        };
+
+        let mut camera_model = world.entity_mut(entity);
+        camera_model.insert((
+            Model::Asset(asset),
+            WorldAssetRoot(scene),
+            Visibility::Hidden,
+        ));
+        if let Some(animation_graph) = animation_graph {
+            camera_model.insert(AnimationGraphHandle(animation_graph));
+        }
+        camera_model
+            .get_mut::<AnimationPlayer>()
+            .unwrap()
+            .stop_all();
+    }
+
+    fn set_model_transform(&mut self, new_transform: wit::Transform) {
+        let Some(entity) = self.camera_model() else {
+            return;
+        };
+
+        let Some(mut transform) = self.world().get_mut::<Transform>(entity) else {
+            return;
+        };
+
+        transform.translation = new_transform.translation.into();
+        transform.rotation = new_transform.rotation.into();
+        transform.scale = new_transform.scale.into();
+    }
+
+    fn play_model_animation(&mut self, name: String, speed: f32, repeat: bool) {
+        let Some((entity, index)) = self.camera_animation(&name) else {
+            return;
+        };
+
+        let world = self.world();
+        let duration = clip_duration(world, entity, index);
+
+        let mut animation_player = world.get_mut::<AnimationPlayer>(entity).unwrap();
+        let animation = animation_player.start(index);
+        animation.set_speed(speed).set_repeat(if repeat {
+            RepeatAnimation::Forever
+        } else {
+            RepeatAnimation::Never
+        });
+
+        if speed < 0.0
+            && let Some(duration) = duration
+        {
+            animation.seek_to(duration);
         }
     }
 
-    fn set_camera_transform(&mut self, new_transform: wit::Transform) {
-        let Ok(mut transform) = self
-            .world()
-            .query_filtered::<&mut Transform, With<Head>>()
-            .single_mut(self.world())
-        else {
+    fn set_model_animation_speed(&mut self, name: String, speed: f32) {
+        let Some((entity, index)) = self.camera_animation(&name) else {
             return;
         };
 
-        transform.translation = new_transform.translation.into();
-        transform.rotation = new_transform.rotation.into();
-        transform.scale = new_transform.scale.into();
+        if let Some(animation) = self
+            .world()
+            .get_mut::<AnimationPlayer>(entity)
+            .unwrap()
+            .into_inner()
+            .animation_mut(index)
+        {
+            animation.set_speed(speed);
+        }
+    }
+
+    fn model_animation_progress(&mut self, name: String) -> f32 {
+        let Some((entity, index)) = self.camera_animation(&name) else {
+            return 1.0;
+        };
+
+        let world = self.world();
+        let Some(animation) = world
+            .get::<AnimationPlayer>(entity)
+            .and_then(|animation_player| animation_player.animation(index))
+        else {
+            return 1.0;
+        };
+
+        if animation.is_finished() {
+            return 1.0;
+        }
+
+        let Some(duration) = clip_duration(world, entity, index).filter(|duration| *duration > 0.0)
+        else {
+            return 1.0;
+        };
+
+        let progress = (animation.seek_time() / duration).clamp(0.0, 1.0);
+        if animation.speed() < 0.0 {
+            1.0 - progress
+        } else {
+            progress
+        }
+    }
+}
+
+fn clip_duration(world: &World, entity: Entity, index: AnimationNodeIndex) -> Option<f32> {
+    let graph_handle = world.get::<AnimationGraphHandle>(entity)?;
+    let graph = world
+        .resource::<Assets<AnimationGraph>>()
+        .get(&graph_handle.0)?;
+    let AnimationNodeType::Clip(clip_handle) = &graph.get(index)?.node_type else {
+        return None;
+    };
+    let clip = world.resource::<Assets<AnimationClip>>().get(clip_handle)?;
+    Some(clip.duration())
+}
+
+impl WasmState {
+    fn camera_model(&mut self) -> Option<Entity> {
+        let world = self.world();
+        world
+            .query_filtered::<Entity, With<CameraModel>>()
+            .single(world)
+            .ok()
+    }
+
+    fn camera_animation(&mut self, name: &str) -> Option<(Entity, AnimationNodeIndex)> {
+        let entity = self.camera_model()?;
+        let world = self.world();
+        let Model::Asset(asset) = world.get::<Model>(entity)? else {
+            return None;
+        };
+        let index = world
+            .resource::<Models>()
+            .get_config(asset)?
+            .named_animations
+            .get(name)
+            .copied()?;
+        Some((entity, index))
+    }
+
+    fn node(&mut self, node: u64) -> Option<Entity> {
+        let entity = Entity::try_from_bits(node)?;
+        self.world().get::<InterfaceNode>(entity).map(|_| entity)
+    }
+
+    fn set_interface_visibility(&mut self, interface: &str, visible: bool) {
+        let world = self.world();
+        let Some(interface_entity) = world
+            .get_resource::<Interfaces>()
+            .and_then(|interfaces| interfaces.get(interface).copied())
+        else {
+            warn!(
+                "Plugin tried to change the visibility of a non-existent interface: '{interface}'"
+            );
+            return;
+        };
+
+        world.write_message(InterfaceVisibilityEvent {
+            interface_entity,
+            visible,
+        });
+    }
+}
+
+impl wit::fmc::api::ui::Host for WasmState {
+    fn get(&mut self, path: String) -> Option<u64> {
+        get_node(self.world(), &path).map(|entity| entity.to_bits())
+    }
+
+    fn find(&mut self, parent: u64, path: String) -> Option<u64> {
+        let parent = self.node(parent)?;
+        find_node(self.world(), parent, &path).map(|entity| entity.to_bits())
+    }
+
+    fn spawn(&mut self, parent: u64, template: String) -> Option<u64> {
+        let parent = self.node(parent)?;
+        let world = self.world();
+
+        let interface = world.get::<InterfaceNode>(parent)?.interface;
+        let config = world
+            .get::<Interface>(interface)?
+            .template(&template)?
+            .clone();
+
+        let asset_server = world.resource::<AssetServer>().clone();
+        let entity = {
+            let mut commands = world.commands();
+            let mut entity_commands = commands.spawn(ChildOf(parent));
+            spawn_template(
+                &mut entity_commands,
+                interface,
+                &template,
+                &config,
+                &asset_server,
+            );
+            entity_commands.id()
+        };
+        world.flush();
+
+        Some(entity.to_bits())
+    }
+
+    fn despawn(&mut self, node: u64) {
+        let Some(entity) = self.node(node) else {
+            return;
+        };
+        self.world().despawn(entity);
+    }
+
+    fn set_visible(&mut self, node: u64, visible: bool) {
+        let Some(entity) = self.node(node) else {
+            return;
+        };
+
+        self.world().entity_mut(entity).insert(if visible {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
+        });
+    }
+
+    fn set_text(&mut self, node: u64, text: String) {
+        let Some(entity) = self.node(node) else {
+            return;
+        };
+
+        let world = self.world();
+        if let Some(mut text_box) = world.get_mut::<TextBox>(entity) {
+            text_box.text = text;
+            return;
+        }
+
+        let Some(text_entity) = world.get::<Children>(entity).and_then(|children| {
+            children
+                .iter()
+                .find(|child| world.get::<Text>(*child).is_some())
+        }) else {
+            return;
+        };
+
+        world.get_mut::<Text>(text_entity).unwrap().0 = text;
+    }
+
+    fn set_image(&mut self, node: u64, path: Option<String>) {
+        let Some(entity) = self.node(node) else {
+            return;
+        };
+
+        let world = self.world();
+        let Some(path) = path else {
+            world.entity_mut(entity).remove::<ImageNode>();
+            return;
+        };
+
+        let image: Handle<Image> = world
+            .resource::<AssetServer>()
+            .load(format!("server_assets/active/textures/{path}"));
+
+        if let Some(mut image_node) = world.get_mut::<ImageNode>(entity) {
+            image_node.image = image;
+        } else {
+            world.entity_mut(entity).insert(ImageNode::new(image));
+        }
+    }
+
+    fn set_color(&mut self, node: u64, color: wit::fmc::api::ui::Color) {
+        let Some(entity) = self.node(node) else {
+            return;
+        };
+
+        self.world()
+            .entity_mut(entity)
+            .insert(BackgroundColor(Color::linear_rgba(
+                color.r, color.g, color.b, color.a,
+            )));
+    }
+
+    fn set_transform(&mut self, node: u64, transform: wit::fmc::api::ui::NodeTransform) {
+        let Some(entity) = self.node(node) else {
+            return;
+        };
+
+        self.world().entity_mut(entity).insert(UiTransform {
+            translation: Val2::px(transform.translation.x, transform.translation.y),
+            scale: Vec2::new(transform.scale.x, transform.scale.y),
+            rotation: Rot2::radians(transform.rotation),
+        });
+    }
+
+    fn open(&mut self, interface_name: String) {
+        self.set_interface_visibility(&interface_name, true);
+    }
+
+    fn close(&mut self, interface_name: String) {
+        self.set_interface_visibility(&interface_name, false);
+    }
+
+    fn subscribe(&mut self, interface_name: String) {
+        self.subscriptions
+            .entry(self.current_plugin)
+            .or_default()
+            .insert(interface_name);
+    }
+
+    fn focus_textbox(&mut self, node: u64) {
+        let Some(entity) = self.node(node) else {
+            return;
+        };
+
+        if self.world().get::<TextBox>(entity).is_none() {
+            return;
+        }
+
+        wit::fmc::api::ui::Host::unfocus_textbox(self);
+        self.world().entity_mut(entity).insert(TextBoxFocus);
+    }
+
+    fn set_cursor_visible(&mut self, visible: bool) {
+        self.world().resource_mut::<InterfaceCursor>().0 = visible;
+    }
+
+    fn unfocus_textbox(&mut self) {
+        let world = self.world();
+        let focused: Vec<Entity> = world
+            .query_filtered::<Entity, With<TextBoxFocus>>()
+            .iter(world)
+            .collect();
+        for focused_entity in focused {
+            world.entity_mut(focused_entity).remove::<TextBoxFocus>();
+        }
+    }
+}
+
+impl wit::PluginImports for WasmState {
+    fn log(&mut self, message: String) {
+        info!(message);
+    }
+
+    fn send_server_data(&mut self, data: Vec<u8>) {
+        self.world()
+            .resource::<NetworkClient>()
+            .send_message(messages::PluginData { data });
+    }
+
+    fn enable_plugin(&mut self, name: String) {
+        self.plugin_activations.push((name, true));
+    }
+
+    fn disable_plugin(&mut self, name: String) {
+        self.plugin_activations.push((name, false));
+    }
+
+    fn delta_time(&mut self) -> f32 {
+        self.delta_time
+    }
+
+    fn get_keyboard(&mut self) -> wit::Keyboard {
+        self.keyboard.clone()
+    }
+
+    fn get_mouse(&mut self) -> wit::Mouse {
+        self.mouse.clone()
     }
 
     fn get_block(&mut self, block_position: wit::IVec3) -> Option<wit::BlockId> {

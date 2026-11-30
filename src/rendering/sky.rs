@@ -5,11 +5,13 @@ use bevy::{
     math::primitives::Sphere,
     mesh::{Indices, PrimitiveTopology, SphereKind},
     prelude::*,
+    transform::TransformSystems,
 };
 use fmc_protocol::messages;
 
 use crate::{
-    assets::AssetState, game_state::GameState, player::Player, rendering::materials, utils,
+    assets::AssetState, game_state::GameState, player::camera::MainCamera, rendering::materials,
+    utils, world::MovesWithOrigin,
 };
 
 use super::materials::SkyMaterial;
@@ -21,7 +23,11 @@ impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AssetState::Loading), setup)
             .add_systems(OnEnter(GameState::Launcher), cleanup)
-            .add_systems(Update, pass_time.run_if(in_state(GameState::Playing)));
+            .add_systems(Update, pass_time.run_if(in_state(GameState::Playing)))
+            .add_systems(
+                PostUpdate,
+                follow_camera.before(TransformSystems::Propagate),
+            );
     }
 }
 
@@ -43,56 +49,51 @@ fn cleanup(mut commands: Commands, skybox: Query<Entity, With<SkyBox>>) {
 fn setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
-    player_query: Query<Entity, With<Player>>,
     mut sky_materials: ResMut<Assets<materials::SkyMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     commands
-        .entity(player_query.single().unwrap())
+        .spawn((
+            Mesh3d(meshes.add(Sphere::new(RADIUS).mesh().kind(SphereKind::Uv {
+                // TODO: No clue what reasonable values are
+                sectors: 50,
+                stacks: 50,
+            }))),
+            MeshMaterial3d(sky_materials.add(materials::SkyMaterial::skybox())),
+            SkyBox,
+            MovesWithOrigin,
+        ))
         .with_children(|parent| {
-            parent
-                .spawn((
-                    Mesh3d(meshes.add(Sphere::new(RADIUS).mesh().kind(SphereKind::Uv {
-                        // TODO: No clue what reasonable values are
-                        sectors: 50,
-                        stacks: 50,
-                    }))),
-                    MeshMaterial3d(sky_materials.add(materials::SkyMaterial::skybox())),
-                    SkyBox,
-                ))
-                .with_children(|parent| {
-                    // The sun and moon are moved by following the rotation of the skybox
-                    let cube = meshes.add(cube_mesh());
+            // The sun and moon are moved by following the rotation of the skybox
+            let cube = meshes.add(cube_mesh());
 
-                    parent.spawn((
-                        Mesh3d(cube.clone()),
-                        MeshMaterial3d(sky_materials.add(materials::SkyMaterial::sun(
-                            asset_server.load("server_assets/active/textures/sun.png"),
-                        ))),
-                        Transform::from_xyz(RADIUS - 25.0, 0.0, 0.0)
-                            .with_rotation(
-                                Quat::from_rotation_y(PI / 6.0) * Quat::from_rotation_z(PI / 6.0),
-                            )
-                            .with_scale(Vec3::splat(50.0)),
-                        Sun,
-                    ));
+            parent.spawn((
+                Mesh3d(cube.clone()),
+                MeshMaterial3d(sky_materials.add(materials::SkyMaterial::sun(
+                    asset_server.load("server_assets/active/textures/sun.png"),
+                ))),
+                Transform::from_xyz(RADIUS - 25.0, 0.0, 0.0)
+                    .with_rotation(
+                        Quat::from_rotation_y(PI / 6.0) * Quat::from_rotation_z(PI / 6.0),
+                    )
+                    .with_scale(Vec3::splat(50.0)),
+                Sun,
+            ));
 
-                    parent.spawn((
-                        Mesh3d(cube),
-                        MeshMaterial3d(sky_materials.add(materials::SkyMaterial::moon(
-                            asset_server.load("server_assets/active/textures/moon.png"),
-                        ))),
-                        Transform::from_xyz(-RADIUS + 100.0, 0.0, 0.0)
-                            .with_rotation(
-                                Quat::from_rotation_y(-PI / 6.0 + PI)
-                                    * Quat::from_rotation_z(-PI / 6.0),
-                            )
-                            .with_scale(Vec3::splat(50.0)),
-                        Moon,
-                    ));
+            parent.spawn((
+                Mesh3d(cube),
+                MeshMaterial3d(sky_materials.add(materials::SkyMaterial::moon(
+                    asset_server.load("server_assets/active/textures/moon.png"),
+                ))),
+                Transform::from_xyz(-RADIUS + 100.0, 0.0, 0.0)
+                    .with_rotation(
+                        Quat::from_rotation_y(-PI / 6.0 + PI) * Quat::from_rotation_z(-PI / 6.0),
+                    )
+                    .with_scale(Vec3::splat(50.0)),
+                Moon,
+            ));
 
-                    stars(&mut meshes, &mut sky_materials, parent);
-                });
+            stars(&mut meshes, &mut sky_materials, parent);
         });
 
     commands.insert_resource(GlobalAmbientLight {
@@ -100,6 +101,13 @@ fn setup(
         brightness: 1.0,
         affects_lightmapped_meshes: false,
     });
+}
+
+fn follow_camera(
+    camera: Single<&Transform, (With<MainCamera>, Changed<Transform>)>,
+    mut skybox: Single<&mut Transform, (With<SkyBox>, Without<MainCamera>)>,
+) {
+    skybox.translation = camera.translation;
 }
 
 fn pass_time(

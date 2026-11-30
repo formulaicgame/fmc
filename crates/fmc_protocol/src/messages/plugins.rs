@@ -1,20 +1,34 @@
-use bevy_ecs::message::Message;
-use serde::{Deserialize, Serialize};
+use crate::prelude::*;
 
-use fmc_protocol_derive::ClientBound;
+use crate::plugins::PluginId;
 
 /// Enable or disable a client plugin
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug, Clone)]
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
 pub enum Plugin {
-    Enable(String),
-    Disable(String),
+    Enable(PluginId),
+    Disable(PluginId),
 }
 
-/// Send data to a plugin
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug, Clone)]
+/// Used to send data from and to plugins
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, ServerBound, Serialize, Deserialize, Debug, Clone)]
 pub struct PluginData {
-    /// The name of the plugin
-    pub plugin: String,
-    /// The data the plugin will receive
     pub data: Vec<u8>,
+}
+
+impl PluginData {
+    pub fn plugin(&self) -> Option<PluginId> {
+        let bytes = self.data.first_chunk::<8>()?;
+        Some(PluginId(u64::from_le_bytes(*bytes)))
+    }
+
+    pub fn tag(&self) -> Option<u64> {
+        let bytes: [u8; 8] = self.data.get(8..16)?.try_into().ok()?;
+        Some(u64::from_le_bytes(bytes))
+    }
+
+    pub fn payload(&self) -> &[u8] {
+        self.data.get(16..).unwrap_or(&[])
+    }
 }

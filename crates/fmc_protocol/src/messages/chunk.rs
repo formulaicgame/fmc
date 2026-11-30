@@ -1,13 +1,12 @@
 use std::collections::HashMap;
 
 use crate::BlockId;
-use bevy_ecs::message::Message;
-use bevy_math::IVec3;
-use fmc_protocol_derive::ClientBound;
-use serde::{Deserialize, Serialize};
+use crate::prelude::*;
+use glam::IVec3;
 
 /// A chunk of blocks sent to a client
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug, Clone)]
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
 pub struct Chunk {
     /// The position the chunk takes in the block grid.
     pub position: IVec3,

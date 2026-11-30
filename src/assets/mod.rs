@@ -36,7 +36,6 @@ impl Plugin for AssetPlugin {
             (
                 particles::load_particle_effects,
                 block_textures::load_block_textures,
-                crate::ui::server::key_bindings::load_key_bindings,
                 plugins::load_plugins,
                 ApplyDeferred,
                 materials::load_materials,
@@ -44,7 +43,6 @@ impl Plugin for AssetPlugin {
                 models::load_models,
                 crate::blocks::load_blocks,
                 ApplyDeferred,
-                crate::ui::server::items::load_items,
                 crate::ui::server::load_interfaces,
                 finish_loading,
             )

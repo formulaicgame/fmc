@@ -16,7 +16,6 @@ use serde::Serialize;
 use crate::{
     assets::Assets,
     blocks::Blocks,
-    items::Items,
     models::Models,
     particle_effects::ParticleEffects,
     players::{DefaultPlayerBundle, Player},
@@ -34,6 +33,9 @@ const HEADER_SIZE: usize = 5;
 // message length (4 bytes)
 const COMPRESSION_HEADER: usize = 4;
 
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct NetworkSystems;
+
 /// Enables and manages the network interface
 pub struct ServerPlugin;
 impl Plugin for ServerPlugin {
@@ -43,13 +45,11 @@ impl Plugin for ServerPlugin {
             .add_message::<NetworkMessage<messages::LeftClick>>()
             .add_message::<NetworkMessage<messages::RightClick>>()
             .add_message::<NetworkMessage<messages::RenderDistance>>()
-            .add_message::<NetworkMessage<messages::PlayerCameraRotation>>()
-            .add_message::<NetworkMessage<messages::PlayerPosition>>()
-            .add_message::<NetworkMessage<messages::InterfaceEquipItem>>()
-            .add_message::<NetworkMessage<messages::InterfaceInteraction>>()
-            .add_message::<NetworkMessage<messages::InterfaceTextInput>>()
+            .add_message::<NetworkMessage<messages::CameraRotation>>()
+            .add_message::<NetworkMessage<messages::CameraPosition>>()
             .add_message::<NetworkMessage<messages::GuiSetting>>()
-            .add_systems(First, read_messages)
+            .add_message::<NetworkMessage<messages::PluginData>>()
+            .add_systems(First, read_messages.in_set(NetworkSystems))
             .add_systems(
                 PreUpdate,
                 // XXX: Remember that new connnections should always be added after messages are
@@ -391,7 +391,6 @@ impl ServerConfig<'_> {
             assets_hash: self.assets.hash,
             block_ids: Blocks::get().ids().clone(),
             model_ids: self.models.ids().clone(),
-            item_ids: Items::get().ids().clone(),
             particle_effect_ids: self.particle_effects.ids().clone(),
             render_distance: self.render_distance.chunks,
         };
@@ -559,12 +558,10 @@ struct MessageWriters<'w> {
     left_click: MessageWriter<'w, NetworkMessage<messages::LeftClick>>,
     right_click: MessageWriter<'w, NetworkMessage<messages::RightClick>>,
     render_distance: MessageWriter<'w, NetworkMessage<messages::RenderDistance>>,
-    player_camera_rotation: MessageWriter<'w, NetworkMessage<messages::PlayerCameraRotation>>,
-    player_position: MessageWriter<'w, NetworkMessage<messages::PlayerPosition>>,
-    interface_equip_item: MessageWriter<'w, NetworkMessage<messages::InterfaceEquipItem>>,
-    interface_interaction: MessageWriter<'w, NetworkMessage<messages::InterfaceInteraction>>,
-    interface_text_input: MessageWriter<'w, NetworkMessage<messages::InterfaceTextInput>>,
+    camera_rotation: MessageWriter<'w, NetworkMessage<messages::CameraRotation>>,
+    camera_position: MessageWriter<'w, NetworkMessage<messages::CameraPosition>>,
     gui_setting: MessageWriter<'w, NetworkMessage<messages::GuiSetting>>,
+    plugin_data: MessageWriter<'w, NetworkMessage<messages::PluginData>>,
 }
 
 fn read_messages(server: ResMut<Server>, mut event_writers: MessageWriters) {
@@ -590,6 +587,9 @@ fn read_messages(server: ResMut<Server>, mut event_writers: MessageWriters) {
                             message,
                         });
                     } else {
+                        let _ = connection.write_message(&messages::Disconnect {
+                            message: format!("Sent a malformed {:?} message", message_type),
+                        });
                         server.to_disconnect.insert(*entity);
                         error!(
                             "Received {:?} from {}, but the message could not be deserialized, disconnecting client.",
@@ -604,18 +604,15 @@ fn read_messages(server: ResMut<Server>, mut event_writers: MessageWriters) {
                 MessageType::LeftClick => receive!(left_click),
                 MessageType::RightClick => receive!(right_click),
                 MessageType::RenderDistance => receive!(render_distance),
-                MessageType::PlayerCameraRotation => receive!(player_camera_rotation),
-                MessageType::PlayerPosition => receive!(player_position),
-                MessageType::InterfaceEquipItem => receive!(interface_equip_item),
-                MessageType::InterfaceInteraction => receive!(interface_interaction),
-                MessageType::InterfaceTextInput => receive!(interface_text_input),
+                MessageType::CameraRotation => receive!(camera_rotation),
+                MessageType::CameraPosition => receive!(camera_position),
                 MessageType::GuiSetting => receive!(gui_setting),
+                MessageType::PluginData => receive!(plugin_data),
                 _ => {
+                    let _ = connection.write_message(&messages::Disconnect {
+                        message: format!("Sent an invalid message type {:?}", message_type),
+                    });
                     server.to_disconnect.insert(*entity);
-                    error!(
-                        "Received invalid message type {:?} from {}, disconnecting client.",
-                        message_type, connection.address
-                    );
                     break;
                 }
             }

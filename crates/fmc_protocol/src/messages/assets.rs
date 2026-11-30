@@ -1,5 +1,4 @@
-use fmc_protocol_derive::{ClientBound, ServerBound};
-use serde::{Deserialize, Serialize};
+use crate::prelude::*;
 
 /// A set of assets from the server
 #[derive(ClientBound, Serialize, Deserialize, Debug)]

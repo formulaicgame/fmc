@@ -1,4 +1,7 @@
-use bevy::{camera::primitives::Aabb, prelude::*};
+use bevy::{
+    prelude::*,
+    window::{CursorGrabMode, CursorOptions, PrimaryWindow, WindowFocused},
+};
 use fmc_protocol::messages;
 
 use crate::{
@@ -8,11 +11,9 @@ use crate::{
     world::{MovesWithOrigin, Origin},
 };
 
-pub mod camera;
+use self::camera::MainCamera;
 
-// Used at setup to set camera position and define the AABB, but should be changed by the server.
-const DEFAULT_PLAYER_WIDTH: f32 = 0.6;
-const DEFAULT_PLAYER_HEIGHT: f32 = 1.8;
+pub mod camera;
 
 /// Contains everything needed to add first-person fly camera behavior to your game
 pub struct PlayerPlugin;
@@ -22,7 +23,7 @@ impl Plugin for PlayerPlugin {
             .add_systems(Startup, setup_player)
             .add_systems(
                 Update,
-                (handle_aabb_update, send_position_to_server).run_if(in_state(GameState::Playing)),
+                (send_position_to_server, send_clicks).run_if(in_state(GameState::Playing)),
             )
             // TODO: This is another one of the things the server just sends on connection.
             // Workaround by just having it run all the time, but once the server can be notified
@@ -31,28 +32,8 @@ impl Plugin for PlayerPlugin {
     }
 }
 
-#[derive(Component)]
-pub struct Player;
-
-#[derive(Component)]
-pub struct Head;
-
 fn setup_player(mut commands: Commands, settings: Res<Settings>) {
-    // This is replaced by the server, serves as a default
-    let aabb = Aabb::from_min_max(
-        Vec3::new(
-            -DEFAULT_PLAYER_WIDTH / 2.0,
-            0.0,
-            -DEFAULT_PLAYER_WIDTH / 2.0,
-        ),
-        Vec3::new(
-            DEFAULT_PLAYER_WIDTH / 2.0,
-            DEFAULT_PLAYER_HEIGHT,
-            DEFAULT_PLAYER_WIDTH / 2.0,
-        ),
-    );
-
-    let head = commands
+    commands
         .spawn((
             camera::camera_bundle(&settings),
             // TODO: This has to be inverted or the audio will be
@@ -60,43 +41,54 @@ fn setup_player(mut commands: Commands, settings: Res<Settings>) {
                 left_ear_offset: Vec3::X * 0.2 / 2.0,
                 right_ear_offset: Vec3::X * 0.2 / -2.0,
             },
-            Head,
-        ))
-        .id();
-
-    let body = commands
-        .spawn((
-            Player,
-            Visibility::default(),
             Transform::from_translation(Vec3::NAN),
             MovesWithOrigin,
-            aabb,
         ))
-        .id();
-
-    commands.entity(body).add_children(&[head]);
+        .with_children(|parent| {
+            parent
+                .spawn(camera::camera_model_bundle())
+                .observe(camera::on_camera_model_ready);
+        });
 }
 
-fn handle_aabb_update(
-    mut aabb_events: MessageReader<messages::PlayerAabb>,
-    mut aabb_query: Query<&mut Aabb, With<Player>>,
+fn send_clicks(
+    net: Res<NetworkClient>,
+    cursor: Single<&CursorOptions, With<PrimaryWindow>>,
+    mouse_button_input: Res<ButtonInput<MouseButton>>,
+    mut focus_events: MessageReader<WindowFocused>,
+    mut left_pressed: Local<bool>,
+    mut right_pressed: Local<bool>,
 ) {
-    for aabb_event in aabb_events.read() {
-        let mut aabb = aabb_query.single_mut().unwrap();
-        *aabb = Aabb {
-            center: aabb_event.center.into(),
-            half_extents: aabb_event.half_extents.into(),
-        }
+    let cursor_locked = cursor.grab_mode != CursorGrabMode::None;
+    let focus_lost = focus_events.read().any(|event| !event.focused);
+    let interrupted = focus_lost || !cursor_locked;
+
+    if cursor_locked && !*left_pressed && mouse_button_input.just_pressed(MouseButton::Left) {
+        net.send_message(messages::LeftClick::Press);
+        *left_pressed = true;
+    }
+    if *left_pressed && (mouse_button_input.just_released(MouseButton::Left) || interrupted) {
+        net.send_message(messages::LeftClick::Release);
+        *left_pressed = false;
+    }
+
+    if cursor_locked && !*right_pressed && mouse_button_input.just_pressed(MouseButton::Right) {
+        net.send_message(messages::RightClick::Press);
+        *right_pressed = true;
+    }
+    if *right_pressed && (mouse_button_input.just_released(MouseButton::Right) || interrupted) {
+        net.send_message(messages::RightClick::Release);
+        *right_pressed = false;
     }
 }
 
 fn handle_position_updates_from_server(
     origin: Res<Origin>,
-    mut position_events: MessageReader<messages::PlayerPosition>,
-    mut player_query: Query<&mut Transform, With<Player>>,
+    mut position_events: MessageReader<messages::CameraPosition>,
+    mut camera_query: Query<&mut Transform, With<MainCamera>>,
 ) {
     for event in position_events.read() {
-        let mut transform = player_query.single_mut().unwrap();
+        let mut transform = camera_query.single_mut().unwrap();
         transform.translation = origin.to_local(event.position);
     }
 }
@@ -105,7 +97,7 @@ fn send_position_to_server(
     net: Res<NetworkClient>,
     origin: Res<Origin>,
     time: Res<Time>,
-    player_transform: Query<&Transform, With<Player>>,
+    camera_transform: Query<&Transform, With<MainCamera>>,
     mut last_time: Local<f32>,
     mut last_position: Local<Vec3>,
 ) {
@@ -117,14 +109,14 @@ fn send_position_to_server(
     }
     *last_time = 0.0;
 
-    let transform = player_transform.single().unwrap();
+    let transform = camera_transform.single().unwrap();
 
     if last_position.distance_squared(transform.translation) < 0.00001 {
         return;
     }
     *last_position = transform.translation;
 
-    net.send_message(messages::PlayerPosition {
+    net.send_message(messages::CameraPosition {
         position: origin.to_global(transform.translation),
     });
 }

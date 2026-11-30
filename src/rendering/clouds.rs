@@ -58,7 +58,7 @@ use std::ops::Range;
 use crate::{
     assets::AssetState,
     game_state::GameState,
-    player::{Player, camera::MainCamera},
+    player::camera::MainCamera,
     world::{Chunk, Origin},
 };
 
@@ -157,12 +157,7 @@ impl Clouds {
     }
 }
 
-fn setup(
-    mut commands: Commands,
-    origin: Res<Origin>,
-    player_query: Query<Entity, With<Player>>,
-    mut meshes: ResMut<Assets<Mesh>>,
-) {
+fn setup(mut commands: Commands, origin: Res<Origin>, mut meshes: ResMut<Assets<Mesh>>) {
     commands.spawn((
         Clouds::default(),
         Transform::default(),

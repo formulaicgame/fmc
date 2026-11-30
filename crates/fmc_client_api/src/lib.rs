@@ -1,5 +1,9 @@
 mod transform;
 
+pub use fmc_protocol as protocol;
+
+use fmc_protocol::messages::PluginData;
+
 pub trait Plugin: Send + Sync {
     fn new() -> Self
     where
@@ -7,7 +11,9 @@ pub trait Plugin: Send + Sync {
 
     fn update(&mut self);
 
-    fn handle_server_data(&mut self, _data: Vec<u8>) {}
+    fn handle_server_data(&mut self, _data: PluginData) {}
+
+    fn handle_ui_event(&mut self, _event: ui::Event) {}
 
     fn set_update_frequency(&mut self) -> Option<f32> {
         None
@@ -51,33 +57,78 @@ mod wit {
     });
 
     impl Keyboard {
-        pub fn pressed(&self, keys: Keys) -> bool {
-            self.pressed.intersects(keys)
+        pub fn pressed(&self, key: Key) -> bool {
+            self.pressed.contains(&key)
         }
 
-        pub fn just_pressed(&self, keys: Keys) -> bool {
-            self.just_pressed.intersects(keys)
+        pub fn just_pressed(&self, key: Key) -> bool {
+            self.just_pressed.contains(&key)
         }
 
-        pub fn just_released(&self, keys: Keys) -> bool {
-            self.just_released.intersects(keys)
+        pub fn just_released(&self, key: Key) -> bool {
+            self.just_released.contains(&key)
+        }
+    }
+
+    impl fmc::api::ui::Event {
+        fn target(&self) -> Option<&fmc::api::ui::Target> {
+            match self {
+                Self::Pressed(pointer) | Self::Released(pointer) => pointer.target.as_ref(),
+                Self::Entered(target) | Self::Left(target) => Some(target),
+                Self::TextChanged(input) | Self::TextSubmitted(input) => Some(&input.target),
+                Self::Focus(_) => None,
+            }
+        }
+
+        pub fn interface_name(&self) -> Option<&str> {
+            self.target().map(|target| target.interface.as_str())
+        }
+
+        pub fn node(&self) -> Option<u64> {
+            self.target().map(|target| target.node)
+        }
+    }
+
+    impl Mouse {
+        pub fn pressed(&self, button: MouseButton) -> bool {
+            self.pressed.contains(&button)
+        }
+
+        pub fn just_pressed(&self, button: MouseButton) -> bool {
+            self.just_pressed.contains(&button)
+        }
+
+        pub fn just_released(&self, button: MouseButton) -> bool {
+            self.just_released.contains(&button)
         }
     }
 }
 
 pub use wit::{
-    Keyboard, Keys, delta_time, get_block, get_block_state, get_camera_transform, get_keyboard,
-    get_model_transform, get_models, get_player_transform, log, set_camera_transform,
-    set_player_transform,
+    delta_time, disable_plugin, enable_plugin,
+    fmc::api::{
+        camera,
+        input::{Key, Keyboard, Mouse, MouseButton},
+        ui,
+    },
+    get_block, get_block_state, get_keyboard, get_model_transform, get_models, get_mouse, log,
 };
+
+pub fn send_server_data(data: PluginData) {
+    wit::send_server_data(&data.data);
+}
 
 pub mod math {
     pub use glam::*;
 }
 
 pub mod prelude {
-    pub use crate::math::{DQuat, IVec3, Quat, Vec3};
+    pub use crate::math::{DQuat, IVec3, Quat, Vec2, Vec3};
     pub use crate::transform::Transform;
+    pub use fmc_protocol::{
+        messages::PluginData,
+        plugins::{PluginId, PluginPacket},
+    };
 }
 
 wit::export!(Component with_types_in wit);
@@ -94,6 +145,10 @@ impl wit::Guest for Component {
     }
 
     fn handle_server_data(data: Vec<u8>) {
-        plugin().handle_server_data(data)
+        plugin().handle_server_data(PluginData { data })
+    }
+
+    fn handle_ui_event(event: ui::Event) {
+        plugin().handle_ui_event(event)
     }
 }

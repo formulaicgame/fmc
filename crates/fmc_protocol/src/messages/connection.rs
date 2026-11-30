@@ -1,6 +1,4 @@
-use bevy_ecs::{message::Message, resource::Resource};
-use fmc_protocol_derive::{ClientBound, ServerBound};
-use serde::{Deserialize, Serialize};
+use crate::prelude::*;
 use std::collections::HashMap;
 
 use crate::BlockId;
@@ -10,7 +8,8 @@ use crate::BlockId;
 pub struct ClientReady;
 
 /// Initial server configuration needed for client setup.
-#[derive(Resource, Message, ClientBound, Serialize, Deserialize, Debug, Clone)]
+#[cfg_attr(feature = "bevy", derive(Resource, Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
 pub struct ServerConfig {
     /// Hash of the assets the server wants used.
     pub assets_hash: u64,
@@ -18,8 +17,6 @@ pub struct ServerConfig {
     pub block_ids: HashMap<String, BlockId>,
     /// Map from model name to id on the server.
     pub model_ids: HashMap<String, u32>,
-    /// Map from item name to id on the server.
-    pub item_ids: HashMap<String, u32>,
     /// Map from particle effect name to id on the server.
     pub particle_effect_ids: HashMap<String, u32>,
     /// Maximum render distance allowed by server, measured in chunks.
@@ -34,7 +31,8 @@ pub struct ClientIdentification {
 }
 
 /// Forceful disconnection by the server.
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug)]
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug)]
 pub struct Disconnect {
     /// Reason for the disconnect, optional
     pub message: String,
@@ -43,14 +41,16 @@ pub struct Disconnect {
 // TODO: This is meant to be temporary. As day/night is defined client-side, the server only sends
 // the time of day (as angle of sun).
 /// Sets the time of day.
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug, Clone)]
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
 pub struct Time {
     /// Angle of the sun
     pub angle: f32,
 }
 
 /// A set of assets from the server
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug)]
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug)]
 pub struct AssetResponse {
     /// Assets stored as a tarball
     pub file: Vec<u8>,

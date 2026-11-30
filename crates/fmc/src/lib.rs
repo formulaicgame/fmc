@@ -6,8 +6,6 @@ pub mod blocks;
 pub mod commands;
 /// Database connection management
 pub mod database;
-/// UI interaction infrastructure
-pub mod interfaces;
 /// The game's items.
 pub mod items;
 /// The game's models.
@@ -18,6 +16,7 @@ pub mod permissions;
 pub mod physics;
 /// Basic player functionality
 pub mod players;
+pub mod plugins;
 pub mod random;
 pub mod terminal;
 /// f64 transforms
@@ -45,6 +44,7 @@ pub mod prelude {
     #[doc(hidden)]
     pub use bevy_ecs;
 
+    pub use crate::plugins::AddPluginMessage;
     pub use crate::transform::prelude::*;
     pub use bevy_app::prelude::*;
     pub use bevy_derive::{Deref, DerefMut};
@@ -101,6 +101,7 @@ impl PluginGroup for DefaultPlugins {
             .add(commands::CommandPlugin)
             .add(terminal::TerminalPlugin)
             .add(networking::ServerPlugin)
+            .add(plugins::PluginMessageRouterPlugin)
             .add(world::WorldPlugin)
             .add(blocks::BlockPlugin)
             .add(items::ItemPlugin)
@@ -109,7 +110,6 @@ impl PluginGroup for DefaultPlugins {
             .add(particle_effects::ParticleEffectPlugin)
             .add(physics::PhysicsPlugin)
             .add(players::PlayersPlugin)
-            .add(interfaces::InterfacePlugin)
     }
 }
 

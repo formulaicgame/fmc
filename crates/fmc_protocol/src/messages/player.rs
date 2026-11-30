@@ -1,32 +1,18 @@
-use bevy_ecs::message::Message;
-use bevy_math::{DVec3, Quat, Vec3};
-use fmc_protocol_derive::{ClientBound, ServerBound};
-use serde::{Deserialize, Serialize};
+use crate::prelude::*;
+use glam::{DVec3, Quat};
 
-/// Configure the player's aabb
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug, Clone)]
-pub struct PlayerAabb {
-    pub center: Vec3,
-    pub half_extents: Vec3,
-}
-
-/// A player's position. Used by client to report its position or for the server to dictate.
-#[derive(ClientBound, ServerBound, Message, Serialize, Deserialize, Debug, Clone)]
-pub struct PlayerPosition {
-    /// Position of the player.
+/// A player's camera position. Used by client to report its position or for the server to dictate.
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, ServerBound, Serialize, Deserialize, Debug, Clone)]
+pub struct CameraPosition {
+    /// Position of the camera.
     pub position: DVec3,
 }
 
-/// The position the server wants to place the player's camera in.
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug, Clone)]
-pub struct PlayerCameraPosition {
-    /// Camera position relative to the player position.
-    pub position: Vec3,
-}
-
 /// A player's camera rotation. Used by client to report its facing or for the server to dictate.
-#[derive(ClientBound, ServerBound, Message, Serialize, Deserialize, Debug, Clone)]
-pub struct PlayerCameraRotation {
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, ServerBound, Serialize, Deserialize, Debug, Clone)]
+pub struct CameraRotation {
     /// Where the player camera is looking.
     pub rotation: Quat,
 }

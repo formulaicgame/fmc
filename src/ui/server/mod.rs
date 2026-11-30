@@ -2,27 +2,31 @@ use std::collections::HashMap;
 
 use bevy::{
     asset::RenderAssetUsages,
-    ecs::system::EntityCommands,
+    ecs::system::{EntityCommands, SystemParam},
     image::{CompressedImageFormats, ImageSampler},
+    input::keyboard::Key,
+    picking::{
+        Pickable,
+        events::{Pointer, Press, Release},
+        hover::Hovered,
+        pointer::PointerButton,
+    },
     prelude::*,
+    window::{CursorOptions, PrimaryWindow},
 };
-use fmc_protocol::messages;
 use serde::Deserialize;
 
 use crate::{
     game_state::GameState,
     networking::NetworkClient,
     settings::Settings,
-    ui::{DEFAULT_FONT_HANDLE, DEFAULT_FONT_SIZE, DEFAULT_FONT_SIZE_PX, text_input::TextBox},
+    ui::{
+        DEFAULT_FONT_HANDLE, DEFAULT_FONT_SIZE_PX, InterfaceCursor,
+        text_input::{TextBox, TextBoxFocus},
+    },
 };
 
-use self::items::{CursorItemBox, ItemBoxSection, ItemBoxText};
-
-use super::{CursorVisibility, KeyboardFocus, UiState, client::GuiState};
-
-pub mod items;
-pub mod key_bindings;
-mod text;
+use super::client::GuiState;
 
 const INTERFACE_CONFIG_PATH: &str = "server_assets/active/interfaces/";
 const INTERFACE_TEXTURE_PATH: &str = "server_assets/active/textures/interfaces/";
@@ -31,42 +35,28 @@ pub struct ServerInterfacesPlugin;
 impl Plugin for ServerInterfacesPlugin {
     fn build(&self, app: &mut App) {
         app.add_message::<InterfaceVisibilityEvent>()
-            .insert_resource(InterfaceStack::default())
-            .add_plugins((
-                items::ItemPlugin,
-                text::TextPlugin,
-                key_bindings::KeyBindingsPlugin,
-            ))
+            .add_message::<InterfaceEvent>()
+            .add_observer(press_events)
+            .add_observer(release_events)
             .add_systems(
                 Update,
                 (
-                    button_interaction.run_if(in_state(UiState::ServerInterfaces)),
-                    handle_server_node_visibility_updates,
-                    handle_server_interface_visibility_updates,
-                    (handle_visibility_events, update_keyboard_focus).chain(),
+                    hover_events,
+                    text_changed_events,
+                    submit_text,
+                    (handle_escape, handle_visibility_events, update_interfaces).chain(),
                 )
                     .run_if(in_state(GameState::Playing)),
-            )
-            .add_systems(
-                Update,
-                interface_visibility.run_if(state_changed::<UiState>),
             )
             .add_systems(OnEnter(GameState::Launcher), cleanup);
     }
 }
 
-// This is inserted for every node in the interface that has an interface path. For easy reverse
-// lookup when updates are sent to the server.
+// This is inserted for every node in the interface that has an interface path.
 #[derive(Component)]
 pub struct InterfaceNode {
-    pub path: String,
+    pub interface: Entity,
 }
-
-// Many interfaces may share the same interface paths. This is so that the same information can be
-// displayed in different interfaces. You might for example want items shown in an inventory, to
-// also be shown in a hotbar, an update will then reflect in both.
-#[derive(Resource, Deref, DerefMut, Default)]
-pub struct InterfacePaths(HashMap<String, Vec<Entity>>);
 
 // Maps interface names to their root entity, e.g. "inventory", but NOT "inventory/equipment".
 // The interface names are extracted from their file names.
@@ -79,7 +69,6 @@ pub fn load_interfaces(
     asset_server: Res<AssetServer>,
 ) {
     let mut interfaces = Interfaces::default();
-    let mut interface_paths = InterfacePaths::default();
 
     let directory = match std::fs::read_dir(Settings::data_dir().join(INTERFACE_CONFIG_PATH)) {
         Ok(dir) => dir,
@@ -124,7 +113,7 @@ pub fn load_interfaces(
             }
         };
 
-        let node_config: NodeConfig = match serde_json::from_reader(&file) {
+        let mut node_config: NodeConfig = match serde_json::from_reader(&file) {
             Ok(c) => c,
             Err(e) => {
                 net.disconnect(format!(
@@ -137,168 +126,8 @@ pub fn load_interfaces(
             }
         };
 
-        // NOTE(WORKAROUND): When spawning an Image, the dimensions of the image are
-        // inferred, but if it has children they're discarded and it uses the size of the children
-        // instead. Images must therefore be spawned with defined width/height to display correctly.
-        fn read_image_dimensions(image_path: &str) -> Vec2 {
-            let image_data = match std::fs::read(
-                Settings::data_dir().join(INTERFACE_TEXTURE_PATH.to_owned() + image_path),
-            ) {
-                Ok(i) => i,
-                Err(_) => {
-                    return Vec2::ZERO;
-                }
-            };
-
-            let image = match Image::from_buffer(
-                &image_data,
-                bevy::image::ImageType::Extension("png"),
-                CompressedImageFormats::NONE,
-                false,
-                ImageSampler::Default,
-                RenderAssetUsages::default(),
-            ) {
-                Ok(i) => i,
-                Err(_) => {
-                    return Vec2::ZERO;
-                }
-            };
-
-            return image.size_f32();
-        }
-
-        // TODO: The server needs to validate that no interfaces share a name. The client doesn't
-        // need to care, it will just overwrite. It is hard to do with this recursion too.
-        fn spawn_interface(
-            entity_commands: &mut EntityCommands,
-            parent_path: String,
-            config: &NodeConfig,
-            interface_paths: &mut InterfacePaths,
-            asset_server: &AssetServer,
-        ) {
-            let node_path = if let Some(path) = &config.path {
-                let node_path = if parent_path == "" {
-                    path.to_owned()
-                } else {
-                    parent_path + "/" + path
-                };
-
-                entity_commands.insert(InterfaceNode {
-                    path: node_path.clone(),
-                });
-
-                interface_paths
-                    .entry(node_path.clone())
-                    .or_default()
-                    .push(entity_commands.id());
-
-                node_path
-            } else {
-                parent_path
-            };
-
-            let node: Node = if let Some(image_path) = &config.image {
-                let dimensions = read_image_dimensions(&image_path);
-                let mut node: Node = config.style.clone().into();
-                node.width = Val::Px(dimensions.x);
-                node.height = Val::Px(dimensions.y);
-                node
-            } else {
-                config.style.clone().into()
-            };
-
-            entity_commands.insert((
-                node,
-                BackgroundColor::from(config.background_color.unwrap_or(Color::NONE)),
-                BorderColor::from(config.border_color.unwrap_or(Color::NONE)),
-                Interaction::default(),
-            ));
-
-            if let Some(path) = &config.image {
-                entity_commands.insert(ImageNode {
-                    image: asset_server.load(INTERFACE_TEXTURE_PATH.to_owned() + &path),
-                    image_mode: NodeImageMode::Stretch,
-                    visual_box: VisualBox::BorderBox,
-                    ..default()
-                });
-            }
-
-            match &config.content {
-                NodeContent::Nodes(nodes) => {
-                    entity_commands.with_children(|parent| {
-                        for child_config in nodes.iter() {
-                            let mut parent_entity_commands = parent.spawn_empty();
-                            spawn_interface(
-                                &mut parent_entity_commands,
-                                node_path.clone(),
-                                child_config,
-                                interface_paths,
-                                asset_server,
-                            )
-                        }
-                    });
-                }
-                NodeContent::Items(section) => {
-                    entity_commands.insert(section.clone());
-                }
-                NodeContent::Button(nodes) => {
-                    entity_commands.insert((Interaction::default(), Button));
-                    entity_commands.with_children(|parent| {
-                        for child_config in nodes.iter() {
-                            let mut parent_entity_commands = parent.spawn_empty();
-                            spawn_interface(
-                                &mut parent_entity_commands,
-                                node_path.clone(),
-                                child_config,
-                                interface_paths,
-                                asset_server,
-                            )
-                        }
-                    });
-                }
-                NodeContent::TextContainer {
-                    text_background_color,
-                    fade,
-                } => {
-                    entity_commands.insert(text::TextContainer {
-                        text_background_color: text_background_color.unwrap_or(Color::NONE),
-                    });
-
-                    if *fade {
-                        entity_commands.insert(text::FadeLines);
-                    }
-                }
-                NodeContent::TextBox => {
-                    entity_commands.insert(TextBox::default().with_autofocus());
-                }
-                NodeContent::Text {
-                    text,
-                    font_size,
-                    color,
-                } => {
-                    entity_commands.with_children(|parent| {
-                        parent.spawn((
-                            Node {
-                                position_type: PositionType::Absolute,
-                                ..default()
-                            },
-                            Text::new(text),
-                            TextFont {
-                                font: DEFAULT_FONT_HANDLE.into(),
-                                font_size: FontSize::Px(*font_size),
-                                ..default()
-                            },
-                            TextColor(*color),
-                            TextShadow {
-                                offset: Vec2::splat(DEFAULT_FONT_SIZE_PX / 12.0),
-                                ..default()
-                            },
-                        ));
-                    });
-                }
-                NodeContent::None => (),
-            }
-        }
+        // (Probably) safe to unwrap here, as it has already loaded a file with the name.
+        let interface_name = file_path.file_stem().unwrap().to_string_lossy().to_string();
 
         let interface_entity = commands
             .spawn((
@@ -308,78 +137,192 @@ pub fn load_interfaces(
                     height: Val::Percent(100.0),
                     ..default()
                 },
-                InterfaceConfig {
-                    is_exclusive: node_config.exclusive,
-                    keyboard_focus: node_config.keyboard_focus,
+                Interface {
+                    name: interface_name.clone(),
+                    is_open: false,
+                    templates: std::mem::take(&mut node_config.templates),
                 },
                 Visibility::Hidden,
+                Pickable::IGNORE,
             ))
-            .with_children(|parent| {
-                let mut entity_commands = parent.spawn_empty();
-                spawn_interface(
-                    &mut entity_commands,
-                    String::new(),
-                    &node_config,
-                    &mut interface_paths,
-                    &asset_server,
-                );
-
-                entity_commands.insert(());
-            })
             .id();
 
-        // (Probably) safe to unwrap here, as it has already loaded a file with the name.
-        let interface_name = file_path.file_stem().unwrap().to_string_lossy().to_string();
+        commands.entity(interface_entity).with_children(|parent| {
+            let mut entity_commands = parent.spawn_empty();
+            spawn_interface(
+                &mut entity_commands,
+                interface_entity,
+                &node_config,
+                &asset_server,
+            );
+        });
 
         interfaces.insert(interface_name, interface_entity);
     }
 
-    commands.insert_resource(interface_paths);
     commands.insert_resource(interfaces);
+}
 
-    commands
-        .spawn((
-            ImageNode::default(),
-            Node {
-                width: Val::Px(14.0),
-                height: Val::Px(15.8),
-                position_type: PositionType::Absolute,
-                flex_direction: FlexDirection::ColumnReverse,
-                align_items: AlignItems::FlexEnd,
-                ..default()
-            },
-            ZIndex(1),
-            CursorItemBox::default(),
-        ))
-        .with_children(|parent| {
-            parent.spawn((
-                ItemBoxText,
-                Text::default(),
-                TextFont {
-                    font: asset_server.load("server_assets/active/font.otf").into(),
-                    font_size: FontSize::Px(8.0),
-                    ..default()
-                },
-                Node {
-                    top: Val::Px(1.0),
-                    left: Val::Px(2.0),
-                    ..default()
-                },
-            ));
+// NOTE(WORKAROUND): When spawning an Image, the dimensions of the image are
+// inferred, but if it has children they're discarded and it uses the size of the children
+// instead. Images must therefore be spawned with defined width/height to display correctly.
+fn read_image_dimensions(image_path: &str) -> Vec2 {
+    let image_data = match std::fs::read(
+        Settings::data_dir().join(INTERFACE_TEXTURE_PATH.to_owned() + image_path),
+    ) {
+        Ok(i) => i,
+        Err(_) => {
+            return Vec2::ZERO;
+        }
+    };
+
+    let image = match Image::from_buffer(
+        &image_data,
+        bevy::image::ImageType::Extension("png"),
+        CompressedImageFormats::NONE,
+        false,
+        ImageSampler::Default,
+        RenderAssetUsages::default(),
+    ) {
+        Ok(i) => i,
+        Err(_) => {
+            return Vec2::ZERO;
+        }
+    };
+
+    return image.size_f32();
+}
+
+// TODO: The server needs to validate that no interfaces share a name. The client doesn't
+// need to care, it will just overwrite. It is hard to do with this recursion too.
+pub fn spawn_interface(
+    entity_commands: &mut EntityCommands,
+    interface: Entity,
+    config: &NodeConfig,
+    asset_server: &AssetServer,
+) {
+    entity_commands.insert(if config.image.is_some() {
+        Pickable::default()
+    } else {
+        Pickable::IGNORE
+    });
+
+    if let Some(path) = &config.path {
+        entity_commands.insert((
+            InterfaceNode { interface },
+            Name::new(path.clone()),
+            Hovered::default(),
+        ));
+    }
+
+    let node: Node = if let Some(image_path) = &config.image {
+        let dimensions = read_image_dimensions(&image_path);
+        let mut node: Node = config.style.clone().into();
+        node.width = Val::Px(dimensions.x);
+        node.height = Val::Px(dimensions.y);
+        node
+    } else {
+        config.style.clone().into()
+    };
+
+    entity_commands.insert((
+        node,
+        BackgroundColor::from(config.background_color.unwrap_or(Color::NONE)),
+        BorderColor::from(config.border_color.unwrap_or(Color::NONE)),
+    ));
+
+    if let Some(path) = &config.image {
+        entity_commands.insert(ImageNode {
+            image: asset_server.load(INTERFACE_TEXTURE_PATH.to_owned() + &path),
+            image_mode: NodeImageMode::Stretch,
+            visual_box: VisualBox::BorderBox,
+            ..default()
         });
+    }
+
+    match &config.content {
+        NodeContent::Nodes(nodes) => {
+            entity_commands.with_children(|parent| {
+                for child_config in nodes.iter() {
+                    let mut parent_entity_commands = parent.spawn_empty();
+                    spawn_interface(
+                        &mut parent_entity_commands,
+                        interface,
+                        child_config,
+                        asset_server,
+                    )
+                }
+            });
+        }
+        NodeContent::Button(nodes) => {
+            entity_commands.insert((Button, Pickable::default()));
+            entity_commands.with_children(|parent| {
+                for child_config in nodes.iter() {
+                    let mut parent_entity_commands = parent.spawn_empty();
+                    spawn_interface(
+                        &mut parent_entity_commands,
+                        interface,
+                        child_config,
+                        asset_server,
+                    )
+                }
+            });
+        }
+        NodeContent::TextBox => {
+            entity_commands.insert((TextBox::default(), Pickable::default()));
+        }
+        NodeContent::Text {
+            text,
+            font_size,
+            color,
+            font,
+        } => {
+            let font: Handle<Font> = match font {
+                Some(font) => asset_server.load(format!("server_assets/active/{font}")),
+                None => DEFAULT_FONT_HANDLE,
+            };
+
+            entity_commands.with_children(|parent| {
+                parent.spawn((
+                    Node::default(),
+                    Pickable::IGNORE,
+                    Text::new(text),
+                    TextFont {
+                        font: font.into(),
+                        font_size: FontSize::Px(*font_size),
+                        ..default()
+                    },
+                    TextColor(*color),
+                    TextShadow {
+                        offset: Vec2::splat(DEFAULT_FONT_SIZE_PX / 12.0),
+                        ..default()
+                    },
+                ));
+            });
+        }
+        NodeContent::None => (),
+    }
+}
+
+pub fn spawn_template(
+    entity_commands: &mut EntityCommands,
+    interface: Entity,
+    name: &str,
+    config: &NodeConfig,
+    asset_server: &AssetServer,
+) {
+    let mut config = config.clone();
+    config.path = Some(name.to_owned());
+    spawn_interface(entity_commands, interface, &config, asset_server);
 }
 
 fn cleanup(
     mut commands: Commands,
-    cursor_item_box: Query<Entity, With<CursorItemBox>>,
     interfaces: Option<Res<Interfaces>>,
-    mut interface_stack: ResMut<InterfaceStack>,
+    mut interface_cursor: ResMut<InterfaceCursor>,
 ) {
-    if let Ok(entity) = cursor_item_box.single() {
-        commands.entity(entity).despawn();
-    }
+    interface_cursor.0 = false;
 
-    interface_stack.clear();
     if let Some(interfaces) = interfaces {
         for interface_entity in interfaces.values() {
             commands.entity(*interface_entity).despawn();
@@ -389,14 +332,218 @@ fn cleanup(
 
 /// Event used by keybindings to toggle an interface open or closed.
 #[derive(Message)]
-struct InterfaceVisibilityEvent {
+pub struct InterfaceVisibilityEvent {
     pub interface_entity: Entity,
     pub visible: bool,
 }
 
-#[derive(Default, Deserialize)]
+pub struct InterfaceTarget {
+    pub interface: String,
+    pub node: Entity,
+}
+
+/// Event for plugins to keep track of interface state
+#[derive(Message)]
+pub enum InterfaceEvent {
+    Pressed {
+        target: Option<InterfaceTarget>,
+        button: PointerButton,
+    },
+    Released {
+        target: Option<InterfaceTarget>,
+        button: PointerButton,
+    },
+    Entered(InterfaceTarget),
+    Left(InterfaceTarget),
+    TextChanged {
+        target: InterfaceTarget,
+        text: String,
+    },
+    TextSubmitted {
+        target: InterfaceTarget,
+        text: String,
+    },
+}
+
+impl InterfaceEvent {
+    pub fn interface_name(&self) -> Option<&str> {
+        self.target().map(|target| target.interface.as_str())
+    }
+
+    fn target(&self) -> Option<&InterfaceTarget> {
+        match self {
+            Self::Pressed { target, .. } | Self::Released { target, .. } => target.as_ref(),
+            Self::Entered(target)
+            | Self::Left(target)
+            | Self::TextChanged { target, .. }
+            | Self::TextSubmitted { target, .. } => Some(target),
+        }
+    }
+}
+
+fn text_changed_events(
+    text_boxes: Query<(Entity, &InterfaceNode, Ref<TextBox>), Changed<TextBox>>,
+    interfaces: Query<&Interface>,
+    mut interface_events: MessageWriter<InterfaceEvent>,
+) {
+    for (node, interface_node, text_box) in text_boxes.iter() {
+        if text_box.is_added() {
+            continue;
+        }
+
+        let Ok(interface) = interfaces.get(interface_node.interface) else {
+            continue;
+        };
+
+        interface_events.write(InterfaceEvent::TextChanged {
+            target: InterfaceTarget {
+                interface: interface.name.clone(),
+                node,
+            },
+            text: text_box.text.clone(),
+        });
+    }
+}
+
+fn submit_text(
+    keyboard: Res<ButtonInput<KeyCode>>,
+    focused_text_box: Query<(Entity, &InterfaceNode, &TextBox), With<TextBoxFocus>>,
+    interfaces: Query<&Interface>,
+    mut interface_events: MessageWriter<InterfaceEvent>,
+) {
+    if !keyboard.just_pressed(KeyCode::Enter) {
+        return;
+    }
+
+    let Ok((node, interface_node, text_box)) = focused_text_box.single() else {
+        return;
+    };
+
+    let Ok(interface) = interfaces.get(interface_node.interface) else {
+        return;
+    };
+
+    interface_events.write(InterfaceEvent::TextSubmitted {
+        target: InterfaceTarget {
+            interface: interface.name.clone(),
+            node,
+        },
+        text: text_box.text.clone(),
+    });
+}
+
+fn cursor_visible(cursor: &Query<&CursorOptions, With<PrimaryWindow>>) -> bool {
+    cursor.single().is_ok_and(|cursor| cursor.visible)
+}
+
+fn hover_events(
+    cursor: Query<&CursorOptions, With<PrimaryWindow>>,
+    hovered: Query<(Entity, &InterfaceNode, Ref<Hovered>), Changed<Hovered>>,
+    interfaces: Query<&Interface>,
+    mut interface_events: MessageWriter<InterfaceEvent>,
+) {
+    if !cursor_visible(&cursor) {
+        return;
+    }
+
+    for (node, interface_node, hovered) in hovered.iter() {
+        if hovered.is_added() {
+            continue;
+        }
+
+        let Ok(interface) = interfaces.get(interface_node.interface) else {
+            continue;
+        };
+        let target = InterfaceTarget {
+            interface: interface.name.clone(),
+            node,
+        };
+
+        interface_events.write(if hovered.get() {
+            InterfaceEvent::Entered(target)
+        } else {
+            InterfaceEvent::Left(target)
+        });
+    }
+}
+
+fn press_events(
+    press: On<Pointer<Press>>,
+    targets: PointerTargets,
+    mut interface_events: MessageWriter<InterfaceEvent>,
+) {
+    if press.original_event_target() != press.entity || !targets.cursor_visible() {
+        return;
+    }
+
+    let target = if targets.is_window(press.entity) {
+        None
+    } else {
+        let Some(target) = targets.node(press.entity) else {
+            return;
+        };
+        Some(target)
+    };
+
+    interface_events.write(InterfaceEvent::Pressed {
+        target,
+        button: press.button,
+    });
+}
+
+fn release_events(
+    release: On<Pointer<Release>>,
+    targets: PointerTargets,
+    mut interface_events: MessageWriter<InterfaceEvent>,
+) {
+    if release.original_event_target() != release.entity || !targets.cursor_visible() {
+        return;
+    }
+
+    let target = if targets.is_window(release.entity) {
+        None
+    } else {
+        let Some(target) = targets.node(release.entity) else {
+            return;
+        };
+        Some(target)
+    };
+
+    interface_events.write(InterfaceEvent::Released {
+        target,
+        button: release.button,
+    });
+}
+
+#[derive(SystemParam)]
+struct PointerTargets<'w, 's> {
+    windows: Query<'w, 's, &'static CursorOptions, With<PrimaryWindow>>,
+    buttons: Query<'w, 's, &'static InterfaceNode, Or<(With<Button>, With<TextBox>)>>,
+    interfaces: Query<'w, 's, &'static Interface>,
+}
+
+impl PointerTargets<'_, '_> {
+    fn cursor_visible(&self) -> bool {
+        self.windows.single().is_ok_and(|cursor| cursor.visible)
+    }
+
+    fn is_window(&self, entity: Entity) -> bool {
+        self.windows.contains(entity)
+    }
+
+    fn node(&self, entity: Entity) -> Option<InterfaceTarget> {
+        let interface_node = self.buttons.get(entity).ok()?;
+        let interface = self.interfaces.get(interface_node.interface).ok()?;
+        Some(InterfaceTarget {
+            interface: interface.name.clone(),
+            node: entity,
+        })
+    }
+}
+
+#[derive(Default, Deserialize, Clone)]
 #[serde(default, deny_unknown_fields)]
-struct NodeConfig {
+pub struct NodeConfig {
     /// Optional name, the server uses this when referring to an interfaces.
     path: Option<String>,
     /// Style used to render the interface node.
@@ -409,17 +556,20 @@ struct NodeConfig {
     background_color: Option<Color>,
     /// Color used for borders
     border_color: Option<Color>,
-    /// If it should overlap(false) or replace(true) interfaces when opened, only
-    /// applicable to interface roots.
-    exclusive: bool,
-    /// If the interface should take keyboard focus, only applicable to interface roots.
-    keyboard_focus: KeyboardFocus,
+    templates: HashMap<String, NodeConfig>,
 }
 
 #[derive(Component)]
-struct InterfaceConfig {
-    is_exclusive: bool,
-    keyboard_focus: KeyboardFocus,
+pub struct Interface {
+    name: String,
+    is_open: bool,
+    templates: HashMap<String, NodeConfig>,
+}
+
+impl Interface {
+    pub fn template(&self, name: &str) -> Option<&NodeConfig> {
+        self.templates.get(name)
+    }
 }
 
 // Wrapper for 'Style' that is deserializable
@@ -571,29 +721,14 @@ impl From<NodeStyle> for Node {
 // TODO: As json I want it to be like "content: [..]" for Nodes, but all others should be
 // adjacently tagged like "content: {type: item_box_section, fields...}". Maybe the adjacently
 // tagged ones need to be another enum that is wrapped by one of this enums variants.
-#[derive(Default, Deserialize)]
+#[derive(Default, Deserialize, Clone)]
 enum NodeContent {
     #[default]
     None,
     // Layout nodes
     Nodes(Vec<NodeConfig>),
-    // Node the server can fill with items stacks.
-    Items(ItemBoxSection),
     // Customizable button that has its interactions sent to the server.
     Button(Vec<NodeConfig>),
-    // Dual use text container, can be filled with text by the server, or used as an input field.
-    TextContainer {
-        // TODO: Maybe this should be part of the InterfaceTextBoxUpdate message instead, so that
-        // you can have individual colors for each line.
-        //
-        // If you do not want the container itself to have color, this allows you to set the
-        // background color of the lines themselves.
-        text_background_color: Option<Color>,
-        // If true, new lines will be set to visible when received and then faded out after a short
-        // interval.
-        #[serde(default)]
-        fade: bool,
-    },
     // Text input
     TextBox,
     // A text field
@@ -601,6 +736,8 @@ enum NodeContent {
         text: String,
         font_size: f32,
         color: Color,
+        #[serde(default)]
+        font: Option<String>,
     },
 }
 
@@ -624,179 +761,111 @@ impl From<Rect> for UiRect {
     }
 }
 
-#[derive(Resource, Deref, DerefMut, Default)]
-struct InterfaceStack(Vec<Entity>);
-
-// TODO: Interaction isn't granular enough. Buttons should only be pressed when they are hovered
-// over and the button is released. https://github.com/bevyengine/bevy/pull/9240 is fix I think.
-// Remember to also change it for the client GUI buttons, it will solve the problem
-// of mouse button spillover. Currently it plays the item use animation when you come out of the
-// pause interface.
-fn button_interaction(
-    net: Res<NetworkClient>,
-    button_query: Query<(&Interaction, &InterfaceNode), (Changed<Interaction>, With<Button>)>,
+fn handle_visibility_events(
+    mut interface_query: Query<&mut Interface>,
+    mut interface_visibility_events: MessageReader<InterfaceVisibilityEvent>,
 ) {
-    for (interaction, interface_node) in button_query.iter() {
-        match *interaction {
-            Interaction::Pressed => net.send_message(messages::InterfaceInteraction::Button {
-                interface_path: interface_node.path.clone(),
-            }),
-            _ => (),
-        }
+    for event in interface_visibility_events.read() {
+        let mut interface = interface_query.get_mut(event.interface_entity).unwrap();
+        interface.is_open = event.visible;
     }
 }
 
-fn handle_server_node_visibility_updates(
-    net: Res<NetworkClient>,
-    interface_paths: Res<InterfacePaths>,
-    mut interface_query: Query<&mut Visibility, With<InterfaceNode>>,
-    mut visibility_update_events: MessageReader<messages::InterfaceNodeVisibilityUpdate>,
+fn update_interfaces(
+    gui_state: Res<State<GuiState>>,
+    mut interface_query: Query<(&Interface, &mut Visibility)>,
 ) {
-    for visibility_updates in visibility_update_events.read() {
-        for (interface_path, should_be_visible) in visibility_updates.updates.iter() {
-            let interface_entities = match interface_paths.get(interface_path) {
-                Some(i) => i,
-                None => {
-                    net.disconnect(&format!(
-                        "Server sent a visibility update for the interface node: '{}', but there is no node with that name.",
-                        &interface_path
-                    ));
-                    return;
-                }
-            };
+    let gui_open = *gui_state.get() != GuiState::None;
 
-            for interface_entity in interface_entities.iter().cloned() {
-                let mut visibility = interface_query.get_mut(interface_entity).unwrap();
+    for (interface, mut visibility) in interface_query.iter_mut() {
+        let shown = interface.is_open && !gui_open;
 
-                if *visibility == Visibility::Hidden && *should_be_visible {
-                    *visibility = Visibility::Inherited;
-                } else if *visibility == Visibility::Inherited && !should_be_visible {
-                    *visibility = Visibility::Hidden;
-                }
-            }
-        }
-    }
-}
-
-fn handle_server_interface_visibility_updates(
-    interfaces: Res<Interfaces>,
-    net: Res<NetworkClient>,
-    interface_query: Query<&Visibility, With<InterfaceConfig>>,
-    mut server_interface_visibility_events: MessageReader<messages::InterfaceVisibilityUpdate>,
-    mut interface_visibility_events: MessageWriter<InterfaceVisibilityEvent>,
-) {
-    for event in server_interface_visibility_events.read() {
-        let interface_entity = match interfaces.get(&event.interface_path) {
-            Some(e) => e,
-            None => {
-                net.disconnect(&format!(
-                    "Server sent open request for an interface with name: '{}', but there is no interface with that name.",
-                    event.interface_path
-                ));
-                return;
-            }
-        };
-
-        interface_visibility_events.write(InterfaceVisibilityEvent {
-            interface_entity: *interface_entity,
-            visible: event.visible,
+        visibility.set_if_neq(if shown {
+            Visibility::Inherited
+        } else {
+            Visibility::Hidden
         });
     }
 }
 
-fn handle_visibility_events(
-    ui_state: Res<State<UiState>>,
-    mut cursor_visibility: ResMut<CursorVisibility>,
-    mut interface_stack: ResMut<InterfaceStack>,
-    mut interface_query: Query<(Entity, &mut Visibility, &InterfaceConfig)>,
-    mut interface_visibility_events: MessageReader<InterfaceVisibilityEvent>,
+fn handle_escape(
+    time: Res<Time>,
+    input: Res<ButtonInput<Key>>,
+    gui_state: Res<State<GuiState>>,
+    mut next_gui_state: ResMut<NextState<GuiState>>,
+    focused_text_boxes: Query<(), (With<TextBoxFocus>, With<InterfaceNode>)>,
+    mut last_press: Local<Option<f32>>,
 ) {
-    for event in interface_visibility_events.read() {
-        if *ui_state.get() == UiState::Gui {
-            // Store any events received from the server while the gui is open
-            if event.visible {
-                interface_stack.push(event.interface_entity);
-            } else {
-                interface_stack.retain(|e| *e != event.interface_entity);
-            }
-            continue;
-        }
-
-        let (_, mut visibility, interface_config) =
-            interface_query.get_mut(event.interface_entity).unwrap();
-
-        if event.visible {
-            *visibility = Visibility::Inherited;
-        } else {
-            *visibility = Visibility::Hidden;
-        }
-
-        if interface_config.is_exclusive {
-            if *visibility == Visibility::Inherited {
-                cursor_visibility.server = true;
-
-                for (entity, mut visibility, config) in interface_query.iter_mut() {
-                    if entity != event.interface_entity && *visibility == Visibility::Inherited {
-                        *visibility = Visibility::Hidden;
-                        if !config.is_exclusive {
-                            interface_stack.push(entity);
-                        }
-                    }
-                }
-            } else if *visibility == Visibility::Hidden {
-                cursor_visibility.server = false;
-
-                for interface_entity in interface_stack.drain(..) {
-                    let (_, mut visibility, _) = interface_query.get_mut(interface_entity).unwrap();
-                    *visibility = Visibility::Inherited;
-                }
-            }
-        }
+    // Use logical key for escape so it can be rebound by the window manager
+    if !input.just_pressed(Key::Escape) {
+        return;
     }
+
+    let now = time.elapsed_secs();
+    let double_press = last_press.is_some_and(|last| now - last < 0.5);
+    *last_press = Some(now);
+
+    match gui_state.get() {
+        GuiState::PauseMenu => {
+            next_gui_state.set(GuiState::None);
+            return;
+        }
+        GuiState::None => (),
+        _ => return,
+    }
+
+    if double_press {
+        next_gui_state.set(GuiState::PauseMenu);
+        return;
+    }
+
+    if !focused_text_boxes.is_empty() {
+        return;
+    }
+
+    next_gui_state.set(GuiState::PauseMenu);
 }
 
-fn update_keyboard_focus(
-    gui_state: Res<State<GuiState>>,
-    interface_query: Query<(&Visibility, &InterfaceConfig)>,
-    mut keyboard_focus: ResMut<KeyboardFocus>,
-) {
-    let interface_has_focus = interface_query.iter().any(|(visibility, config)| {
-        *visibility != Visibility::Hidden && config.keyboard_focus == KeyboardFocus::Full
-    });
-
-    let focus = if *gui_state.get() != GuiState::None || interface_has_focus {
-        KeyboardFocus::Full
-    } else {
-        KeyboardFocus::None
+pub fn get_node(world: &World, path: &str) -> Option<Entity> {
+    let (interface_name, rest) = match path.split_once('/') {
+        Some((interface_name, rest)) => (interface_name, Some(rest)),
+        None => (path, None),
     };
 
-    keyboard_focus.set_if_neq(focus);
+    let interface_entity = *world.get_resource::<Interfaces>()?.get(interface_name)?;
+    let root = *world.get::<Children>(interface_entity)?.first()?;
+
+    match rest {
+        Some(rest) => find_node(world, root, rest),
+        None => world.get::<InterfaceNode>(root).map(|_| root),
+    }
 }
 
-fn interface_visibility(
-    ui_state: Res<State<UiState>>,
-    mut interface_stack: ResMut<InterfaceStack>,
-    mut interface_toggle_events: MessageWriter<InterfaceVisibilityEvent>,
-    mut interface_query: Query<(Entity, &mut Visibility, &InterfaceConfig)>,
-) {
-    if *ui_state.get() == UiState::Gui {
-        for (interface_entity, mut visibility, _) in interface_query.iter_mut() {
-            if *visibility == Visibility::Inherited {
-                *visibility = Visibility::Hidden;
-                interface_stack.push(interface_entity);
-            }
-        }
-    } else if *ui_state.get() == UiState::ServerInterfaces {
-        while let Some(interface_entity) = interface_stack.pop() {
-            let (_, _, interface_config) = interface_query.get(interface_entity).unwrap();
-            interface_toggle_events.write(InterfaceVisibilityEvent {
-                interface_entity,
-                visible: true,
-            });
+pub fn find_node(world: &World, parent: Entity, path: &str) -> Option<Entity> {
+    for child in world.get::<Children>(parent)?.iter() {
+        let name = world
+            .get::<Name>(child)
+            .filter(|_| world.get::<InterfaceNode>(child).is_some());
 
-            if interface_config.is_exclusive {
-                return;
+        let Some(name) = name else {
+            if let Some(found) = find_node(world, child, path) {
+                return Some(found);
             }
+            continue;
+        };
+
+        if path == name.as_str() {
+            return Some(child);
+        }
+
+        if let Some(rest) = path
+            .strip_prefix(name.as_str())
+            .and_then(|rest| rest.strip_prefix('/'))
+            && let Some(found) = find_node(world, child, rest)
+        {
+            return Some(found);
         }
     }
+
+    None
 }

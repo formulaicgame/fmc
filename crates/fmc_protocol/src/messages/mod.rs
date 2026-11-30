@@ -21,18 +21,11 @@ pub use models::{
 
 /// Changes to the player.
 mod player;
-pub use player::{
-    LeftClick, PlayerAabb, PlayerCameraPosition, PlayerCameraRotation, PlayerPosition,
-    RenderDistance, RightClick,
-};
+pub use player::{CameraPosition, CameraRotation, LeftClick, RenderDistance, RightClick};
 
 /// User interface
 mod interfaces;
-pub use interfaces::{
-    GuiSetting, InterfaceEquipItem, InterfaceInteraction, InterfaceItemBoxUpdate,
-    InterfaceNodeVisibilityUpdate, InterfaceTextInput, InterfaceTextUpdate,
-    InterfaceVisibilityUpdate,
-};
+pub use interfaces::GuiSetting;
 
 mod audio;
 pub use audio::{EnableClientAudio, Sound};

@@ -1,6 +1,5 @@
 use bevy::{
     audio::{PlaybackSettings, Volume},
-    input::keyboard::Key,
     prelude::*,
     window::WindowFocused,
 };
@@ -11,7 +10,7 @@ use super::{BASE_SIZE, GuiState, Interface, Interfaces};
 use crate::{
     game_state::GameState,
     networking::NetworkClient,
-    player::Head,
+    player::camera::MainCamera,
     settings::Settings,
     ui::{
         Scale,
@@ -35,7 +34,6 @@ impl Plugin for PausePlugin {
                         video_settings,
                         audio_settings,
                         control_settings,
-                        escape_key,
                     )
                         // This is the only client interface that is shown during gameplay and that
                         // will interact with the server directly. It would be nice to only listen for
@@ -464,7 +462,7 @@ fn video_settings(
     net: Res<NetworkClient>,
     mut settings: ResMut<Settings>,
     mut ui_scale: ResMut<Scale>,
-    mut camera: Query<&mut Projection, With<Head>>,
+    mut camera: Query<&mut Projection, With<MainCamera>>,
     sliders: Query<(&Slider, &VideoSettings), Changed<Slider>>,
 ) {
     for (slider, video_settings) in sliders.iter() {
@@ -549,12 +547,6 @@ fn navigation_buttons(
                 net.disconnect("");
             }
         }
-    }
-}
-
-fn escape_key(mut gui_state: ResMut<NextState<GuiState>>, input: Res<ButtonInput<Key>>) {
-    if input.just_pressed(Key::Escape) {
-        gui_state.set(GuiState::None);
     }
 }
 

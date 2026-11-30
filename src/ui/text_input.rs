@@ -8,14 +8,15 @@ use bevy::{
     prelude::*,
 };
 
-use crate::ui::DEFAULT_FONT_SIZE_PX;
+use crate::ui::{DEFAULT_FONT_SIZE_PX, server::InterfaceNode};
 
 use super::{DEFAULT_FONT_HANDLE, DEFAULT_FONT_SIZE};
 
 pub(super) struct TextInputPlugin;
 impl Plugin for TextInputPlugin {
     fn build(&self, app: &mut App) {
-        app.add_systems(Update, (add_text, focus, (edit, update_text).chain()));
+        app.add_systems(PreUpdate, edit)
+            .add_systems(Update, (add_text, focus, update_text));
     }
 }
 
@@ -70,10 +71,15 @@ fn focus(
     mut commands: Commands,
     clicked_text_box: Query<
         (Entity, &Interaction),
-        (With<TextBox>, Changed<Interaction>, Without<TextBoxFocus>),
+        (
+            With<TextBox>,
+            Changed<Interaction>,
+            Without<TextBoxFocus>,
+            Without<InterfaceNode>,
+        ),
     >,
     newly_visible: Query<(Entity, &TextBox, &InheritedVisibility), Changed<InheritedVisibility>>,
-    previous_focus: Query<(Entity, &InheritedVisibility), With<TextBoxFocus>>,
+    previous_focus: Query<(Entity, Ref<InheritedVisibility>), With<TextBoxFocus>>,
     mut keyboard_input: MessageReader<KeyboardInput>,
 ) {
     let mut new_focus = false;
@@ -106,7 +112,7 @@ fn focus(
     }
 
     if let Ok((entity, visibility)) = previous_focus.single() {
-        if new_focus || !visibility.get() {
+        if new_focus || (visibility.is_changed() && !visibility.get()) {
             commands.entity(entity).remove::<TextBoxFocus>();
         }
     }
@@ -172,27 +178,30 @@ fn edit(
     mut focused_text_box: Query<&mut TextBox, With<TextBoxFocus>>,
     mut keyboard_input: MessageReader<KeyboardInput>,
 ) {
-    if let Ok(mut text_box) = focused_text_box.single_mut() {
-        // TODO: There is currently no way to read the keyboard input properly. Res<Input<Keycode>> has
-        // no utility function for discerning if it is a valid char, you have to match the whole thing,
-        // but more importantly is does not consider the repeat properties of the WM.
-        for input in keyboard_input.read() {
-            if input.state != ButtonState::Pressed {
-                continue;
-            }
+    let Ok(mut text_box) = focused_text_box.single_mut() else {
+        keyboard_input.clear();
+        return;
+    };
 
-            match &input.logical_key {
-                Key::Character(key) => {
-                    text_box.text.push_str(key.as_str());
-                }
-                Key::Backspace => {
-                    text_box.text.pop();
-                }
-                Key::Space => {
-                    text_box.text.push(' ');
-                }
-                _ => (),
+    // TODO: There is currently no way to read the keyboard input properly. Res<Input<Keycode>> has
+    // no utility function for discerning if it is a valid char, you have to match the whole thing,
+    // but more importantly is does not consider the repeat properties of the WM.
+    for input in keyboard_input.read() {
+        if input.state != ButtonState::Pressed {
+            continue;
+        }
+
+        match &input.logical_key {
+            Key::Character(key) => {
+                text_box.text.push_str(key.as_str());
             }
+            Key::Backspace => {
+                text_box.text.pop();
+            }
+            Key::Space => {
+                text_box.text.push(' ');
+            }
+            _ => (),
         }
     }
 }

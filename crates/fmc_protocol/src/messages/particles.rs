@@ -1,9 +1,8 @@
-use bevy_ecs::message::Message;
-use bevy_math::{DVec3, Quat, Vec4};
-use fmc_protocol_derive::ClientBound;
-use serde::{Deserialize, Serialize};
+use crate::prelude::*;
+use glam::{DVec3, Quat, Vec4};
 
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug, Clone)]
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
 pub struct ParticleEffect {
     /// Asset id of the particle effect to spawn
     pub id: u32,
@@ -18,7 +17,8 @@ pub struct ParticleEffect {
 }
 
 /// Spawn a particle emitter that repeatedly spawns a particle effect.
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug, Clone)]
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
 pub struct ParticleEmitter {
     /// Id used to reference the emitter. If the same id is sent twice, the old emitter will be
     /// replaced.
@@ -38,7 +38,8 @@ pub struct ParticleEmitter {
 }
 
 /// Delete an existing particle emitter.
-#[derive(ClientBound, Message, Serialize, Deserialize, Debug, Clone)]
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
 pub struct DeleteParticleEmitter {
     /// Id of the particle emitter
     pub id: u32,

@@ -6,10 +6,15 @@ description = "The fmc network protocol"
 repository.workspace = true
 edition.workspace = true
 
+[features]
+default = ["bevy"]
+bevy = ["dep:bevy_ecs"]
+
 [dependencies]
-bevy_ecs = { version = "0.19.1", default-features = false, features = ["std"] }
-bevy_math = { version = "0.19.1", default-features = false, features = ["std", "serialize"] }
+bevy_ecs = { version = "0.19.1", default-features = false, features = ["std"], optional = true }
+glam.workspace = true
 serde.workspace = true
+bincode.workspace = true
 
 fmc_protocol_derive.workspace = true
 

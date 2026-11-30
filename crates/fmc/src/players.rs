@@ -4,8 +4,7 @@ use fmc_protocol::messages;
 
 use crate::{
     blocks::{BlockFace, BlockId, BlockPosition, BlockRotation, BlockState, Blocks},
-    interfaces::InterfaceNodes,
-    networking::{NetworkMessage, Server},
+    networking::NetworkMessage,
     physics::Collider,
     transform::{GlobalTransform, Transform},
     visibility::EntityMap,
@@ -76,7 +75,6 @@ pub(crate) struct DefaultPlayerBundle {
     camera: Camera,
     targets: Targets,
     collider: Collider,
-    interfaces: InterfaceNodes,
 }
 
 impl DefaultPlayerBundle {
@@ -91,42 +89,21 @@ impl DefaultPlayerBundle {
                 DVec3::new(-0.3, 0.0, -0.3),
                 DVec3::new(0.3, 1.8, 0.3),
             ),
-            interfaces: InterfaceNodes::default(),
         }
     }
 }
 
-// TODO: Defunct, handled in wasm plugin now. Remember to remove the protocol message
-fn send_aabb(
-    net: Res<Server>,
-    aabb_query: Query<(Entity, &Collider), (Changed<Collider>, With<Player>)>,
-) {
-    for (entity, collider) in aabb_query.iter() {
-        let Collider::Single(aabb) = collider else {
-            panic!();
-        };
-
-        net.send_one(
-            entity,
-            messages::PlayerAabb {
-                center: aabb.center.as_vec3(),
-                half_extents: aabb.half_extents.as_vec3(),
-            },
-        );
-    }
-}
-
 fn handle_player_position_updates(
-    mut player_query: Query<&mut Transform, With<Player>>,
-    mut position_events: MessageReader<NetworkMessage<messages::PlayerPosition>>,
+    mut player_query: Query<(&mut Transform, &Camera), With<Player>>,
+    mut position_events: MessageReader<NetworkMessage<messages::CameraPosition>>,
 ) {
     for position_update in position_events.read() {
         if !position_update.position.is_finite() {
             continue;
         }
 
-        let mut transform = player_query.get_mut(position_update.player_entity).unwrap();
-        transform.translation = position_update.position;
+        let (mut transform, camera) = player_query.get_mut(position_update.player_entity).unwrap();
+        transform.translation = position_update.position - camera.translation;
     }
 }
 
@@ -134,7 +111,7 @@ fn handle_player_position_updates(
 // how the player model should be positioned.
 fn handle_camera_rotation_updates(
     mut player_query: Query<&mut Camera>,
-    mut camera_rotation_events: MessageReader<NetworkMessage<messages::PlayerCameraRotation>>,
+    mut camera_rotation_events: MessageReader<NetworkMessage<messages::CameraRotation>>,
 ) {
     for rotation_update in camera_rotation_events.read() {
         let mut camera = player_query.get_mut(rotation_update.player_entity).unwrap();

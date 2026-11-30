@@ -38,7 +38,6 @@ impl Plugin for GuiPlugin {
                 pause::PausePlugin,
                 world_configuration::WorldConfigurationPlugin,
             ))
-            .add_systems(Startup, setup)
             .add_systems(Update, change_interface.run_if(state_changed::<GuiState>));
 
         load_internal_binary_asset!(
@@ -58,25 +57,6 @@ impl Plugin for GuiPlugin {
             }
         );
     }
-}
-
-fn setup(mut commands: Commands, mut interfaces: ResMut<Interfaces>) {
-    // In-game cursor
-    let entity = commands
-        .spawn((
-            Interface,
-            Node {
-                width: Val::Px(3.0),
-                height: Val::Px(3.0),
-                position_type: PositionType::Absolute,
-                margin: UiRect::all(Val::Auto),
-                ..Default::default()
-            },
-            BackgroundColor(Color::srgba(0.9, 0.9, 0.9, 0.3)),
-        ))
-        .id();
-
-    interfaces.insert(GuiState::None, entity);
 }
 
 #[derive(Resource, Deref, DerefMut, Default)]
@@ -107,15 +87,20 @@ struct Interface;
 fn change_interface(
     state: Res<State<GuiState>>,
     interfaces: Res<Interfaces>,
-    mut interface_query: Query<(Entity, &mut Node), With<Interface>>,
+    mut interface_query: Query<(Entity, &mut Node, &mut Visibility), With<Interface>>,
 ) {
-    let new_interface_entity = interfaces.get(state.get()).unwrap();
+    let new_interface_entity = interfaces.get(state.get());
 
-    for (interface_entity, mut node) in interface_query.iter_mut() {
-        if *new_interface_entity == interface_entity {
+    for (interface_entity, mut node, mut visibility) in interface_query.iter_mut() {
+        if new_interface_entity == Some(&interface_entity) {
             node.display = Display::Flex;
+            *visibility = Visibility::Inherited;
         } else {
+            // Setting display to None makes it not affect the layout.
+            // Text boxes de-focus when their visibility is changed, so we have to set that
+            // too so text boxes don't stay focused when the interface is hidden.
             node.display = Display::None;
+            *visibility = Visibility::Hidden;
         }
     }
 }
