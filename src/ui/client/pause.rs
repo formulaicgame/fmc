@@ -1,5 +1,6 @@
 use bevy::{
     audio::{PlaybackSettings, Volume},
+    picking::{events::PointerPress, pointer::PointerButton},
     prelude::*,
     window::WindowFocused,
 };
@@ -14,7 +15,9 @@ use crate::{
     settings::Settings,
     ui::{
         Scale,
-        client::widgets::{ButtonSelection, ButtonStyle, SettingsWidget, Slider, Widgets, colors},
+        client::widgets::{
+            ButtonSelection, ButtonStyle, SettingsWidget, Slider, TabButton, Widgets, colors,
+        },
         text_input::TextBox,
     },
 };
@@ -28,26 +31,13 @@ impl Plugin for PausePlugin {
             .add_systems(
                 Update,
                 (
-                    (
-                        navigation_buttons,
-                        switch_tab,
-                        video_settings,
-                        audio_settings,
-                        control_settings,
-                    )
-                        // This is the only client interface that is shown during gameplay and that
-                        // will interact with the server directly. It would be nice to only listen for
-                        // the PauseMenu state, but the gui is not designed for this. On disconnect the
-                        // GuiState reacts to the change in GameState, which is necessarily always
-                        // 1-frame delayed, allowing access to the network client for the duration. The
-                        // network client is considered invalid to interact with when not in
-                        // GameState::Playing, and will panic if attempted (which we do here).
-                        .run_if(
-                            in_state(GuiState::PauseMenu).and_then(in_state(GameState::Playing)),
-                        ),
+                    (video_settings, audio_settings, control_settings)
+                        .run_if(in_state(GuiState::PauseMenu)),
                     (pause_when_unfocused, server_settings).run_if(in_state(GameState::Playing)),
                 ),
-            );
+            )
+            .add_observer(navigation_buttons)
+            .add_observer(switch_tab);
     }
 }
 
@@ -531,23 +521,26 @@ fn control_settings(
 }
 
 fn navigation_buttons(
+    mut press: On<PointerPress>,
     net: Res<NetworkClient>,
     mut gui_state: ResMut<NextState<GuiState>>,
-    button_query: Query<(&Interaction, &NavigationButtons), Changed<Interaction>>,
+    buttons: Query<&NavigationButtons>,
 ) {
-    for (interaction, button) in button_query.iter() {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(button) = buttons.get(press.entity) else {
+        return;
+    };
+    press.propagate(false);
 
-        match button {
-            NavigationButtons::Resume => {
-                gui_state.set(GuiState::None);
-            }
-            NavigationButtons::Quit => {
-                gui_state.set(GuiState::MainMenu);
-                net.disconnect("");
-            }
+    match button {
+        NavigationButtons::Resume => {
+            gui_state.set(GuiState::None);
+        }
+        NavigationButtons::Quit => {
+            gui_state.set(GuiState::MainMenu);
+            net.disconnect("");
         }
     }
 }
@@ -565,21 +558,19 @@ fn pause_when_unfocused(
 }
 
 fn switch_tab(
-    mut tab_buttons: Query<(&Tabs, &Interaction, &mut Node, &mut BackgroundColor)>,
-    mut tab_content: Query<(&mut Node, &mut Visibility, &Tabs), Without<Interaction>>,
+    mut press: On<PointerPress>,
+    mut tab_buttons: Query<(&Tabs, &mut Node, &mut BackgroundColor), With<TabButton>>,
+    mut tab_content: Query<(&mut Node, &mut Visibility, &Tabs), Without<TabButton>>,
 ) {
-    let mut clicked_tab = None;
-    for (tab, interaction, _, _) in tab_buttons.iter() {
-        if *interaction == Interaction::Pressed {
-            clicked_tab = Some(*tab);
-            break;
-        }
+    if press.button != PointerButton::Primary {
+        return;
     }
-    let Some(clicked_tab) = clicked_tab else {
+    let Ok((&clicked_tab, _, _)) = tab_buttons.get(press.entity) else {
         return;
     };
+    press.propagate(false);
 
-    for (tab, interaction, mut node, mut color) in tab_buttons.iter_mut() {
+    for (tab, mut node, mut color) in tab_buttons.iter_mut() {
         if clicked_tab == *tab {
             node.height = Val::Px(24.0);
             node.margin = UiRect::top(BASE_SIZE * 3.0);

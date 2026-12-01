@@ -5,6 +5,7 @@ use bevy::{
         ButtonState,
         keyboard::{Key, KeyboardInput},
     },
+    picking::{events::PointerPress, pointer::PointerButton},
     prelude::*,
 };
 
@@ -16,7 +17,8 @@ pub(super) struct TextInputPlugin;
 impl Plugin for TextInputPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PreUpdate, edit)
-            .add_systems(Update, (add_text, focus, update_text));
+            .add_systems(Update, (add_text, focus, update_text))
+            .add_observer(focus_on_press);
     }
 }
 
@@ -67,30 +69,30 @@ impl Default for TextBox {
 #[derive(Component)]
 pub struct TextBoxFocus;
 
+fn focus_on_press(
+    mut press: On<PointerPress>,
+    mut commands: Commands,
+    text_boxes: Query<(), (With<TextBox>, Without<TextBoxFocus>, Without<InterfaceNode>)>,
+    previous_focus: Query<Entity, With<TextBoxFocus>>,
+) {
+    if press.button != PointerButton::Primary || !text_boxes.contains(press.entity) {
+        return;
+    }
+    press.propagate(false);
+
+    if let Ok(previous) = previous_focus.single() {
+        commands.entity(previous).remove::<TextBoxFocus>();
+    }
+    commands.entity(press.entity).insert(TextBoxFocus);
+}
+
 fn focus(
     mut commands: Commands,
-    clicked_text_box: Query<
-        (Entity, &Interaction),
-        (
-            With<TextBox>,
-            Changed<Interaction>,
-            Without<TextBoxFocus>,
-            Without<InterfaceNode>,
-        ),
-    >,
     newly_visible: Query<(Entity, &TextBox, &InheritedVisibility), Changed<InheritedVisibility>>,
     previous_focus: Query<(Entity, Ref<InheritedVisibility>), With<TextBoxFocus>>,
     mut keyboard_input: MessageReader<KeyboardInput>,
 ) {
     let mut new_focus = false;
-
-    for (entity, interaction) in clicked_text_box.iter() {
-        if *interaction == Interaction::Pressed {
-            commands.entity(entity).insert(TextBoxFocus);
-            new_focus = true;
-            break;
-        }
-    }
 
     for (entity, text_box, visibility) in newly_visible.iter() {
         if text_box.autofocus && visibility.get() {

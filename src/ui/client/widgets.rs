@@ -6,8 +6,9 @@ use bevy::{
         ButtonState,
         keyboard::{Key, KeyboardInput},
     },
+    picking::{events::PointerPress, hover::Hovered, pointer::PointerButton},
     prelude::*,
-    ui::{FocusPolicy, RelativeCursorPosition},
+    ui::RelativeCursorPosition,
 };
 use serde::{Deserialize, Serialize};
 use std::path::Path;
@@ -42,11 +43,11 @@ impl Plugin for WidgetPlugin {
         app.add_systems(
             Update,
             (
-                toggle_switch,
+                advance_switch_transition,
                 change_frame_color,
                 set_slider_value,
-                dropdown_interaction,
-                button_selection,
+                dropdown_choice_hover,
+                color_selected_button,
                 update_settings_slider_text,
             )
                 .run_if(not(in_state(GuiState::None))),
@@ -54,7 +55,12 @@ impl Plugin for WidgetPlugin {
         .add_systems(
             PostUpdate,
             move_slider_thumb.after(bevy::ui::UiSystems::Layout),
-        );
+        )
+        .add_observer(toggle_switch)
+        .add_observer(grab_slider)
+        .add_observer(toggle_dropdown)
+        .add_observer(select_dropdown_choice)
+        .add_observer(select_button);
 
         let load_image = |bytes: &[u8], _path: String| -> Image {
             Image::from_buffer(
@@ -156,6 +162,9 @@ impl FrameColor {
         self.colors = ColorSet::new(color);
     }
 }
+
+#[derive(Component)]
+pub struct TabButton;
 
 #[derive(Component)]
 pub struct Switch {
@@ -300,8 +309,6 @@ impl Widgets for ChildSpawnerCommands<'_> {
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
-            FocusPolicy::Block,
-            Interaction::default(),
             // XXX: https://github.com/DioxusLabs/taffy/issues/834
             // This camouflages the gap
             BackgroundColor::from(frame.colors.shadow),
@@ -447,7 +454,6 @@ impl Widgets for ChildSpawnerCommands<'_> {
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
-            Interaction::default(),
             BackgroundColor::from(Srgba::rgba_u8(53, 60, 74, 100)),
         ));
 
@@ -538,7 +544,6 @@ impl Widgets for ChildSpawnerCommands<'_> {
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
-            Interaction::default(),
             BackgroundColor::default(),
         ));
 
@@ -689,7 +694,6 @@ impl Widgets for ChildSpawnerCommands<'_> {
                 ..default()
             },
             BackgroundColor::from(frame.colors.shadow),
-            Interaction::default(),
         ));
 
         entity_commands.with_children(|parent| {
@@ -865,8 +869,6 @@ impl Widgets for ChildSpawnerCommands<'_> {
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
-            FocusPolicy::Block,
-            Interaction::default(),
             // XXX: https://github.com/DioxusLabs/taffy/issues/834
             // This camouflages the gap
             BackgroundColor::from(frame.colors.shadow),
@@ -1075,8 +1077,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
                                             align_items: AlignItems::Center,
                                             ..default()
                                         },
-                                        FocusPolicy::Block,
-                                        Interaction::default(),
+                                        Hovered::default(),
                                         if i == selected {
                                             BackgroundColor::from(frame.colors.body.darker(0.1))
                                         } else {
@@ -1168,8 +1169,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
     fn spawn_tab<'a>(&'a mut self, text: &str, width: Val, active: bool) -> EntityCommands<'a> {
         let mut entity_commands = if active {
             self.spawn((
-                FocusPolicy::Block,
-                Interaction::default(),
+                TabButton,
                 Node {
                     width,
                     height: BASE_SIZE * 24.0,
@@ -1202,8 +1202,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
             ))
         } else {
             self.spawn((
-                FocusPolicy::Block,
-                Interaction::default(),
+                TabButton,
                 Node {
                     width,
                     height: BASE_SIZE * 24.0,
@@ -1317,16 +1316,23 @@ impl Widgets for ChildSpawnerCommands<'_> {
     }
 }
 
-fn toggle_switch(
+fn toggle_switch(mut press: On<PointerPress>, mut switches: Query<&mut Switch>) {
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(mut switch) = switches.get_mut(press.entity) else {
+        return;
+    };
+    press.propagate(false);
+    switch.toggle();
+}
+
+fn advance_switch_transition(
     time: Res<Time>,
-    mut switch_query: Query<(Ref<Interaction>, Mut<Switch>, &mut FrameColor)>,
+    mut switch_query: Query<(Mut<Switch>, &mut FrameColor)>,
     mut switch_button_query: Query<&mut Node>,
 ) {
-    for (interaction, mut switch, mut frame_color) in switch_query.iter_mut() {
-        if interaction.is_changed() && *interaction == Interaction::Pressed {
-            switch.toggle();
-        }
-
+    for (mut switch, mut frame_color) in switch_query.iter_mut() {
         // Bypass so we can listen for Changed<Switch>
         if let Some(transition) = &mut switch.bypass_change_detection().transition {
             *transition += time.delta_secs();
@@ -1380,43 +1386,51 @@ fn change_frame_color(
     }
 }
 
+#[derive(Component)]
+struct SliderGrabbed;
+
+fn grab_slider(
+    mut press: On<PointerPress>,
+    sliders: Query<(), With<Slider>>,
+    mut commands: Commands,
+) {
+    if press.button != PointerButton::Primary || !sliders.contains(press.entity) {
+        return;
+    }
+    press.propagate(false);
+    commands.entity(press.entity).insert(SliderGrabbed);
+}
+
 fn set_slider_value(
+    mut commands: Commands,
     mouse_button_input: Res<ButtonInput<MouseButton>>,
-    mut sliders: Query<(Entity, Ref<Interaction>, &mut Slider)>,
+    mut sliders: Query<(Entity, &mut Slider), With<SliderGrabbed>>,
     mut rails: Query<(&RelativeCursorPosition, &ComputedNode), With<SliderRail>>,
     mut slider_thumbs: Query<(&mut Node, &ComputedNode), With<SliderThumb>>,
-    mut selected: Local<Option<Entity>>,
 ) {
-    if mouse_button_input.just_released(MouseButton::Left) {
-        selected.take();
-    }
-
-    for (slider_entity, interaction, _) in sliders.iter() {
-        if interaction.is_changed() && *interaction == Interaction::Pressed {
-            *selected = Some(slider_entity);
+    for (slider_entity, mut slider) in sliders.iter_mut() {
+        if mouse_button_input.just_released(MouseButton::Left) {
+            commands.entity(slider_entity).remove::<SliderGrabbed>();
+            continue;
         }
-    }
 
-    let Some(slider_entity) = *selected else {
-        return;
-    };
+        let (rail_cursor_position, rail_computed_node) = rails.get(slider.rail).unwrap();
+        let (mut thumb_node, thumb_computed_node) = slider_thumbs.get_mut(slider.thumb).unwrap();
 
-    let (_, _, mut slider) = sliders.get_mut(slider_entity).unwrap();
-    let (rail_cursor_position, rail_computed_node) = rails.get(slider.rail).unwrap();
-    let (mut thumb_node, thumb_computed_node) = slider_thumbs.get_mut(slider.thumb).unwrap();
+        let Some(rail_cursor_position) = rail_cursor_position.normalized else {
+            // Not part of control flow, docs say the cursor position can be unknown, no reason given.
+            continue;
+        };
+        let thumb_width = thumb_computed_node.size.x / rail_computed_node.size.x;
 
-    let Some(rail_cursor_position) = rail_cursor_position.normalized else {
-        // Not part of control flow, docs say the cursor position can be unknown, no reason given.
-        return;
-    };
-    let thumb_width = thumb_computed_node.size.x / rail_computed_node.size.x;
+        let min = thumb_width / 2.0;
+        let new_value =
+            ((rail_cursor_position.x + 0.5 - min) / (1.0 - thumb_width)).clamp(0.0, 1.0);
 
-    let min = thumb_width / 2.0;
-    let new_value = ((rail_cursor_position.x + 0.5 - min) / (1.0 - thumb_width)).clamp(0.0, 1.0);
-
-    // Change detection guard
-    if slider.value != new_value {
-        slider.value = new_value;
+        // Change detection guard
+        if slider.value != new_value {
+            slider.value = new_value;
+        }
     }
 }
 
@@ -1442,61 +1456,72 @@ fn move_slider_thumb(
     }
 }
 
-fn dropdown_interaction(
-    mut dropdowns: Query<(Ref<Interaction>, &mut Dropdown)>,
-    mut dropdown_choices: Query<
-        (&Interaction, &DropdownChoice, &mut BackgroundColor),
-        Changed<Interaction>,
-    >,
+fn toggle_dropdown(
+    mut press: On<PointerPress>,
+    dropdowns: Query<&Dropdown>,
+    mut nodes: Query<&mut Node>,
+) {
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(dropdown) = dropdowns.get(press.entity) else {
+        return;
+    };
+    press.propagate(false);
+
+    let mut menu_node = nodes.get_mut(dropdown.menu_entity).unwrap();
+    if menu_node.display == Display::None {
+        menu_node.display = Display::Flex;
+    } else {
+        menu_node.display = Display::None;
+    }
+}
+
+fn select_dropdown_choice(
+    mut press: On<PointerPress>,
+    dropdown_choices: Query<&DropdownChoice>,
+    mut dropdowns: Query<&mut Dropdown>,
     mut nodes: Query<&mut Node>,
     mut text: Query<&mut Text>,
+) {
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(choice) = dropdown_choices.get(press.entity) else {
+        return;
+    };
+    press.propagate(false);
+
+    let mut dropdown = dropdowns.get_mut(choice.parent).unwrap();
+    dropdown.selected = choice.index;
+
+    let mut text = text.get_mut(dropdown.current_choice_entity).unwrap();
+    text.0 = dropdown.choices[dropdown.selected].clone();
+
+    let mut menu_node = nodes.get_mut(dropdown.menu_entity).unwrap();
+    menu_node.display = Display::None;
+}
+
+fn dropdown_choice_hover(
+    mut dropdown_choices: Query<
+        (&Hovered, &DropdownChoice, &mut BackgroundColor),
+        Changed<Hovered>,
+    >,
+    dropdowns: Query<&Dropdown>,
     mut textures: Query<&mut ImageNode>,
 ) {
-    for (interaction, dropdown) in dropdowns.iter() {
-        if !interaction.is_changed() || *interaction != Interaction::Pressed {
-            continue;
-        }
+    for (hovered, choice, mut color) in dropdown_choices.iter_mut() {
+        let colors = ColorSet::new(colors::FOOTER_LIGHT);
+        let mut image_node = textures.get_mut(choice.texture).unwrap();
 
-        let mut menu_node = nodes.get_mut(dropdown.menu_entity).unwrap();
-        if menu_node.display == Display::None {
-            menu_node.display = Display::Flex;
+        if hovered.get() {
+            color.0 = colors.body.darker(0.1);
+        } else if dropdowns.get(choice.parent).unwrap().selected == choice.index {
+            color.0 = colors.body.darker(0.01);
         } else {
-            menu_node.display = Display::None;
+            color.0 = colors.body;
         }
-    }
-
-    for (interaction, choice, mut color) in dropdown_choices.iter_mut() {
-        match interaction {
-            Interaction::Pressed => {
-                let (_, mut dropdown) = dropdowns.get_mut(choice.parent).unwrap();
-                dropdown.selected = choice.index;
-
-                let mut text = text.get_mut(dropdown.current_choice_entity).unwrap();
-                text.0 = dropdown.choices[dropdown.selected].clone();
-
-                let mut menu_node = nodes.get_mut(dropdown.menu_entity).unwrap();
-                menu_node.display = Display::None;
-            }
-            Interaction::Hovered => {
-                let colors = ColorSet::new(colors::FOOTER_LIGHT);
-                color.0 = colors.body.darker(0.1);
-                let mut image_node = textures.get_mut(choice.texture).unwrap();
-                image_node.color = color.0.mix(&Color::WHITE, 0.07);
-            }
-            Interaction::None => {
-                let colors = ColorSet::new(colors::FOOTER_LIGHT);
-
-                let mut image_node = textures.get_mut(choice.texture).unwrap();
-                let (_, dropdown) = dropdowns.get(choice.parent).unwrap();
-                if dropdown.selected == choice.index {
-                    color.0 = colors.body.darker(0.01);
-                    image_node.color = color.0.mix(&Color::WHITE, 0.07);
-                } else {
-                    color.0 = colors.body;
-                    image_node.color = color.0.mix(&Color::WHITE, 0.07);
-                }
-            }
-        }
+        image_node.color = color.0.mix(&Color::WHITE, 0.07);
     }
 }
 
@@ -1804,58 +1829,36 @@ impl SettingsWidget {
     }
 }
 
-fn button_selection(
-    mut selection_query: Query<(Mut<ButtonSelection>, &Children)>,
-    mut selection_node_query: Query<(
-        &ButtonSelectionNode,
-        &mut FrameColor,
-        Ref<Interaction>,
-        &ChildOf,
-    )>,
+fn select_button(
+    mut press: On<PointerPress>,
+    selection_nodes: Query<(&ButtonSelectionNode, &ChildOf)>,
+    mut selections: Query<&mut ButtonSelection>,
 ) {
-    // Changed by the server
-    for (selection, children) in selection_query.iter() {
-        if !selection.is_changed() {
-            continue;
-        }
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let Ok((selection_node, child_of)) = selection_nodes.get(press.entity) else {
+        return;
+    };
+    press.propagate(false);
 
+    if let Ok(mut selection) = selections.get_mut(child_of.parent()) {
+        selection.selected = selection_node.index;
+    }
+}
+
+fn color_selected_button(
+    selection_query: Query<(&ButtonSelection, &Children), Changed<ButtonSelection>>,
+    mut selection_node_query: Query<(&ButtonSelectionNode, &mut FrameColor)>,
+) {
+    for (selection, children) in selection_query.iter() {
         for child in children {
-            if let Ok((selection_node, mut frame_color, _, _)) =
-                selection_node_query.get_mut(*child)
-            {
+            if let Ok((selection_node, mut frame_color)) = selection_node_query.get_mut(*child) {
                 if selection_node.index == selection.selected {
                     frame_color.set(colors::BUTTON_GREEN);
                 } else {
                     frame_color.set(Color::srgb_u8(62, 57, 55));
                 }
-            }
-        }
-    }
-
-    // Button clicks
-    let mut parent = None;
-    for (_, _, interaction, child_of) in selection_node_query.iter() {
-        if *interaction == Interaction::Pressed && interaction.is_changed() {
-            parent = Some(child_of.parent());
-            break;
-        }
-    }
-
-    let Some(parent) = parent else {
-        return;
-    };
-
-    let (mut selection, children) = selection_query.get_mut(parent).unwrap();
-
-    for child in children {
-        if let Ok((selection_node, mut frame_color, interaction, _)) =
-            selection_node_query.get_mut(*child)
-        {
-            if *interaction == Interaction::Pressed {
-                selection.selected = selection_node.index;
-                frame_color.set(colors::BUTTON_GREEN);
-            } else {
-                frame_color.set(Color::srgb_u8(62, 57, 55));
             }
         }
     }

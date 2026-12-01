@@ -1,4 +1,5 @@
 use bevy::{
+    picking::{events::PointerPress, pointer::PointerButton},
     prelude::*,
     tasks::{AsyncComputeTaskPool, Task, futures_lite::future},
 };
@@ -23,13 +24,10 @@ impl Plugin for WorldConfigurationPlugin {
             .add_systems(OnEnter(GuiState::WorldConfiguration), build_interface)
             .add_systems(
                 Update,
-                (
-                    handle_asset_extraction_task,
-                    store_configuration_changes,
-                    main_buttons,
-                )
+                (handle_asset_extraction_task, store_configuration_changes)
                     .run_if(in_state(GuiState::WorldConfiguration)),
-            );
+            )
+            .add_observer(main_buttons);
     }
 }
 
@@ -533,124 +531,127 @@ fn handle_asset_extraction_task(
 }
 
 fn main_buttons(
+    mut press: On<PointerPress>,
     configured_world: Res<ConfiguredWorld>,
     mut singleplayer_server: ResMut<SinglePlayerServer>,
     mut gui_state: ResMut<NextState<GuiState>>,
     world_name_input: Query<&TextBox, With<WorldName>>,
-    button_query: Query<(&MainButtons, &Interaction), Changed<Interaction>>,
+    buttons: Query<&MainButtons>,
 ) {
-    for (button, interaction) in button_query.iter() {
-        if *interaction != Interaction::Pressed {
-            continue;
-        }
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(button) = buttons.get(press.entity) else {
+        return;
+    };
+    press.propagate(false);
 
-        match button {
-            MainButtons::CreateWorld => {
-                let mut world_name = world_name_input.single().unwrap().text.clone();
-                if world_name.is_empty() {
-                    world_name += "World";
-                }
+    match button {
+        MainButtons::CreateWorld => {
+            let mut world_name = world_name_input.single().unwrap().text.clone();
+            if world_name.is_empty() {
+                world_name += "World";
+            }
 
-                let mut path = Settings::data_dir().join("worlds");
-                path.push(&world_name);
+            let mut path = Settings::data_dir().join("worlds");
+            path.push(&world_name);
+            path.set_extension("sqlite");
+
+            let mut counter = 1;
+            while path.exists() {
+                path.pop();
+                let new_name = world_name.clone() + " " + &counter.to_string();
+                path.push(new_name);
                 path.set_extension("sqlite");
+                counter += 1;
+            }
 
-                let mut counter = 1;
-                while path.exists() {
-                    path.pop();
-                    let new_name = world_name.clone() + " " + &counter.to_string();
-                    path.push(new_name);
-                    path.set_extension("sqlite");
-                    counter += 1;
+            let connection = match rusqlite::Connection::open(&path) {
+                Ok(c) => c,
+                Err(e) => {
+                    error!("Failed to create new world file: {e}");
+                    gui_state.set(GuiState::MainMenu);
+                    return;
                 }
+            };
 
-                let connection = match rusqlite::Connection::open(&path) {
-                    Ok(c) => c,
-                    Err(e) => {
-                        error!("Failed to create new world file: {e}");
-                        gui_state.set(GuiState::MainMenu);
-                        continue;
-                    }
-                };
-
-                connection
-                    .execute(
-                        "create table if not exists storage (
+            connection
+                .execute(
+                    "create table if not exists storage (
                         name TEXT PRIMARY KEY,
                         data TEXT NOT NULL
                     )",
-                        [],
-                    )
-                    .unwrap();
+                    [],
+                )
+                .unwrap();
 
-                connection
-                    .execute(
-                        "INSERT OR REPLACE INTO storage (name, data) VALUES (?,?)",
-                        rusqlite::params![
-                            "settings",
-                            serde_json::to_string(&configured_world.settings).unwrap()
-                        ],
-                    )
-                    .unwrap();
-                singleplayer_server.start(path);
+            connection
+                .execute(
+                    "INSERT OR REPLACE INTO storage (name, data) VALUES (?,?)",
+                    rusqlite::params![
+                        "settings",
+                        serde_json::to_string(&configured_world.settings).unwrap()
+                    ],
+                )
+                .unwrap();
+            singleplayer_server.start(path);
+        }
+        MainButtons::DeleteWorld => {
+            if let Some(path) = &configured_world.path {
+                if let Err(e) = std::fs::remove_file(path) {
+                    warn!("Encountered error when deleting a world: {e}");
+                };
+                gui_state.set(GuiState::MainMenu);
             }
-            MainButtons::DeleteWorld => {
-                if let Some(path) = &configured_world.path {
-                    if let Err(e) = std::fs::remove_file(path) {
-                        warn!("Encountered error when deleting a world: {e}");
-                    };
-                    gui_state.set(GuiState::MainMenu);
-                }
-            }
-            MainButtons::Back => {
-                if configured_world.is_editing() {
-                    match rusqlite::Connection::open(&configured_world.path.as_ref().unwrap()) {
-                        Ok(connection) => {
-                            connection
-                                .execute(
-                                    "create table if not exists storage (
+        }
+        MainButtons::Back => {
+            if configured_world.is_editing() {
+                match rusqlite::Connection::open(&configured_world.path.as_ref().unwrap()) {
+                    Ok(connection) => {
+                        connection
+                            .execute(
+                                "create table if not exists storage (
                                 name TEXT PRIMARY KEY,
                                 data TEXT NOT NULL
                             )",
-                                    [],
-                                )
-                                .unwrap();
+                                [],
+                            )
+                            .unwrap();
 
-                            connection
-                                .execute(
-                                    "INSERT OR REPLACE INTO storage (name, data) VALUES (?,?)",
-                                    rusqlite::params![
-                                        "settings",
-                                        serde_json::to_string(&configured_world.settings).unwrap()
-                                    ],
-                                )
-                                .unwrap();
-                        }
-                        Err(e) => {
-                            error!("Failed to open world file: {e}");
-                        }
+                        connection
+                            .execute(
+                                "INSERT OR REPLACE INTO storage (name, data) VALUES (?,?)",
+                                rusqlite::params![
+                                    "settings",
+                                    serde_json::to_string(&configured_world.settings).unwrap()
+                                ],
+                            )
+                            .unwrap();
                     }
-
-                    let world_name_input = &world_name_input.single().unwrap().text;
-                    if !world_name_input.is_empty() {
-                        let mut new_path = Settings::data_dir().join("worlds");
-                        new_path.push(&world_name_input);
-                        new_path.set_extension("sqlite");
-
-                        // TODO: Make the textbox red or display a notification if the world name
-                        // is already taken.
-                        if !new_path.exists() {
-                            if let Err(e) =
-                                std::fs::rename(configured_world.path.as_ref().unwrap(), new_path)
-                            {
-                                // TODO: Notification
-                                error!("Couldn't rename world: {e}");
-                            };
-                        }
+                    Err(e) => {
+                        error!("Failed to open world file: {e}");
                     }
                 }
-                gui_state.set(GuiState::MainMenu);
+
+                let world_name_input = &world_name_input.single().unwrap().text;
+                if !world_name_input.is_empty() {
+                    let mut new_path = Settings::data_dir().join("worlds");
+                    new_path.push(&world_name_input);
+                    new_path.set_extension("sqlite");
+
+                    // TODO: Make the textbox red or display a notification if the world name
+                    // is already taken.
+                    if !new_path.exists() {
+                        if let Err(e) =
+                            std::fs::rename(configured_world.path.as_ref().unwrap(), new_path)
+                        {
+                            // TODO: Notification
+                            error!("Couldn't rename world: {e}");
+                        };
+                    }
+                }
             }
+            gui_state.set(GuiState::MainMenu);
         }
     }
 }

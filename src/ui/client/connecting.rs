@@ -1,4 +1,7 @@
-use bevy::prelude::*;
+use bevy::{
+    picking::{events::PointerPress, pointer::PointerButton},
+    prelude::*,
+};
 use fmc_protocol::messages;
 
 use super::{BACKGROUND, GuiState, Interface, Interfaces};
@@ -17,11 +20,11 @@ impl Plugin for ConnectionStatusPlugin {
             .add_systems(
                 Update,
                 (
-                    press_cancel.run_if(in_state(GuiState::ConnectionStatus)),
                     downloading_assets_text.run_if(resource_added::<messages::ServerConfig>),
                     show_when_disconnected_for_reason.run_if(on_message::<NetworkEvent>),
                 ),
             )
+            .add_observer(press_cancel)
             .add_systems(OnEnter(GameState::Connecting), show_when_connecting)
             .add_systems(OnEnter(GameState::Playing), hide_on_game_start)
             .add_systems(OnEnter(AssetState::Loading), loading_assets_text);
@@ -84,16 +87,18 @@ fn setup(mut commands: Commands, mut interfaces: ResMut<Interfaces>) {
 }
 
 fn press_cancel(
+    mut press: On<PointerPress>,
     net: Res<NetworkClient>,
     mut gui_state: ResMut<NextState<GuiState>>,
-    button_query: Query<&Interaction, (Changed<Interaction>, With<CancelButton>)>,
+    cancel_button: Query<(), With<CancelButton>>,
 ) {
-    if let Ok(interaction) = button_query.single() {
-        if *interaction == Interaction::Pressed {
-            net.disconnect("");
-            gui_state.set(GuiState::MainMenu);
-        }
+    if press.button != PointerButton::Primary || !cancel_button.contains(press.entity) {
+        return;
     }
+    press.propagate(false);
+
+    net.disconnect("");
+    gui_state.set(GuiState::MainMenu);
 }
 
 // TODO: Needs to display progress, but there's no visibility into it at the moment it's a [Local]

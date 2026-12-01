@@ -115,7 +115,13 @@ impl NetworkClient {
 
         bincode::serialize_into(&mut serialized[5..], &message).unwrap();
 
-        let mut connection = self.connection.as_ref().unwrap();
+        let Some(mut connection) = self.connection.as_ref() else {
+            warn!(
+                "Tried to send a {} message without a connection",
+                std::any::type_name::<T>()
+            );
+            return;
+        };
         match connection.write_all(&serialized) {
             Ok(_) => (),
             // This includes WouldBlock since the stream is non-blocking. It's assumed that if we've

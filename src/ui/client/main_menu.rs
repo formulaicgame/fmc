@@ -7,9 +7,9 @@ use bevy::{
     asset::{RenderAssetUsages, load_internal_binary_asset, uuid_handle},
     image::{CompressedImageFormats, ImageSampler, ImageType},
     input::mouse::{MouseScrollUnit, MouseWheel},
+    picking::{events::PointerPress, pointer::PointerButton},
     prelude::*,
     tasks::AsyncComputeTaskPool,
-    ui::FocusPolicy,
 };
 use crossbeam::{Receiver, Sender};
 use serde::{Deserialize, Serialize};
@@ -44,16 +44,18 @@ impl Plugin for MainMenuPlugin {
                 Update,
                 (
                     report_game_download_progress,
-                    switch_tab,
-                    handle_list_item_interactions,
-                    handle_main_button_clicks,
+                    connect_with_enter,
                     goto_login,
                     scroll,
                     search,
                 )
                     .run_if(in_state(GuiState::MainMenu)),
             )
-            .add_systems(OnEnter(GameState::Playing), clear_search);
+            .add_systems(OnEnter(GameState::Playing), clear_search)
+            .add_observer(switch_tab)
+            .add_observer(list_item_double_press)
+            .add_observer(list_item_buttons)
+            .add_observer(main_buttons);
 
         let load_image = |bytes: &[u8], _path: String| -> Image {
             Image::from_buffer(
@@ -284,7 +286,6 @@ impl MainMenuWidgets for ChildSpawnerCommands<'_> {
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
-            Interaction::default(),
             // Cover up layout pixel gaps when resizing
             BackgroundColor::from(Color::srgb_u8(62, 57, 55)),
         ));
@@ -391,8 +392,6 @@ impl MainMenuWidgets for ChildSpawnerCommands<'_> {
                                         align_items: AlignItems::Center,
                                         ..default()
                                     },
-                                    FocusPolicy::Block,
-                                    Interaction::default(),
                                     ListItemButton::Delete(main_entity),
                                 ))
                                 .with_children(|parent| {
@@ -424,8 +423,6 @@ impl MainMenuWidgets for ChildSpawnerCommands<'_> {
                                         align_items: AlignItems::Center,
                                         ..default()
                                     },
-                                    FocusPolicy::Block,
-                                    Interaction::default(),
                                     ListItemButton::Edit(main_entity),
                                 ))
                                 .with_children(|parent| {
@@ -457,8 +454,6 @@ impl MainMenuWidgets for ChildSpawnerCommands<'_> {
                                         align_items: AlignItems::Center,
                                         ..default()
                                     },
-                                    FocusPolicy::Block,
-                                    Interaction::default(),
                                     ListItemButton::Play(main_entity),
                                 ))
                                 .with_children(|parent| {
@@ -628,7 +623,7 @@ enum MainButton {
 
 fn scroll(
     mut mouse_wheel: MessageReader<MouseWheel>,
-    tabs: Query<(&Node, &Tabs), Without<Interaction>>,
+    tabs: Query<(&Node, &Tabs), Without<TabButton>>,
     mut world_list: Query<&mut ScrollPosition, (With<WorldList>, Without<ServerList>)>,
     mut server_list: Query<&mut ScrollPosition, With<ServerList>>,
 ) {
@@ -777,173 +772,205 @@ fn search(
     };
 }
 
-fn handle_list_item_interactions(
+fn play(
+    list_item: &ListItem,
+    singleplayer_server: &mut SinglePlayerServer,
+    server_list: &mut Query<(Entity, &mut ServerList)>,
+    connection_events: &mut MessageWriter<ConnectionEvent>,
+) {
+    match list_item {
+        ListItem::World(path) => {
+            // The worlds are ordered based on their last modification
+            if let Ok(file) = std::fs::File::open(path) {
+                file.set_modified(std::time::SystemTime::now());
+            }
+
+            singleplayer_server.start(&path);
+        }
+        ListItem::Server(index) => {
+            let (_, mut server_list) = server_list.single_mut().unwrap();
+            let server = server_list.servers.remove(*index);
+            connection_events.write(ConnectionEvent {
+                address: server.address.clone(),
+            });
+            server_list.servers.insert(0, server);
+        }
+    }
+}
+
+fn list_item_double_press(
+    mut press: On<PointerPress>,
+    list_items: Query<&ListItem>,
+    mut singleplayer_server: ResMut<SinglePlayerServer>,
+    mut server_list: Query<(Entity, &mut ServerList)>,
+    mut connection_events: MessageWriter<ConnectionEvent>,
+    mut last_press: Local<Option<(Entity, std::time::Instant)>>,
+) {
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(list_item) = list_items.get(press.entity) else {
+        return;
+    };
+    press.propagate(false);
+
+    let is_double_press = last_press.is_some_and(|(entity, time)| {
+        entity == press.entity && time.elapsed().as_secs_f32() < DOUBLE_CLICK_DELAY
+    });
+
+    if !is_double_press {
+        *last_press = Some((press.entity, std::time::Instant::now()));
+        return;
+    }
+
+    *last_press = None;
+    play(
+        list_item,
+        &mut singleplayer_server,
+        &mut server_list,
+        &mut connection_events,
+    );
+}
+
+fn list_item_buttons(
+    mut press: On<PointerPress>,
     mut commands: Commands,
+    buttons: Query<&ListItemButton>,
+    list_items: Query<&ListItem>,
     mut singleplayer_server: ResMut<SinglePlayerServer>,
     mut gui_state: ResMut<NextState<GuiState>>,
     mut configured_world: ResMut<super::world_configuration::ConfiguredWorld>,
-    list_items: Query<(Entity, Ref<Interaction>, &ListItem)>,
     mut server_list: Query<(Entity, &mut ServerList)>,
-    button_clicks: Query<(&Interaction, &ListItemButton), Changed<Interaction>>,
     mut connection_events: MessageWriter<ConnectionEvent>,
-    mut last_click: Local<Option<(Entity, std::time::Instant)>>,
 ) {
-    for (list_item_entity, interaction, list_item) in list_items.iter() {
-        if !interaction.is_changed() {
-            continue;
-        }
-
-        let (last_list_item, last_click) =
-            last_click.get_or_insert((Entity::PLACEHOLDER, std::time::Instant::now()));
-
-        if *interaction == Interaction::Pressed {
-            if last_click.elapsed().as_secs_f32() < DOUBLE_CLICK_DELAY
-                && list_item_entity == *last_list_item
-            {
-                match list_item {
-                    ListItem::World(path) => {
-                        // The worlds are ordered based on their last modification
-                        if let Ok(file) = std::fs::File::open(path) {
-                            file.set_modified(std::time::SystemTime::now());
-                        }
-
-                        singleplayer_server.start(&path);
-                    }
-                    ListItem::Server(index) => {
-                        let (_, mut server_list) = server_list.single_mut().unwrap();
-                        let server = server_list.servers.remove(*index);
-                        connection_events.write(ConnectionEvent {
-                            address: server.address.clone(),
-                        });
-                        server_list.servers.insert(0, server);
-                    }
-                }
-            } else {
-                *last_click = std::time::Instant::now();
-                *last_list_item = list_item_entity;
-            }
-        }
+    if press.button != PointerButton::Primary {
+        return;
     }
+    let Ok(button_type) = buttons.get(press.entity) else {
+        return;
+    };
+    press.propagate(false);
 
-    'outer: for (interaction, button_type) in button_clicks.iter() {
-        if *interaction != Interaction::Pressed {
-            continue;
+    match button_type {
+        ListItemButton::Play(list_item_entity) => {
+            let list_item = list_items.get(*list_item_entity).unwrap();
+            play(
+                list_item,
+                &mut singleplayer_server,
+                &mut server_list,
+                &mut connection_events,
+            );
         }
-        match button_type {
-            ListItemButton::Play(list_item_entity) => {
-                let (_, _, list_item) = list_items.get(*list_item_entity).unwrap();
-                match list_item {
-                    ListItem::World(path) => {
-                        // The worlds are ordered based on their last modification
-                        if let Ok(file) = std::fs::File::open(path) {
-                            file.set_modified(std::time::SystemTime::now());
-                        }
-
-                        singleplayer_server.start(&path);
-                    }
-                    ListItem::Server(index) => {
-                        let (_, mut server_list) = server_list.single_mut().unwrap();
-                        let server = server_list.servers.remove(*index);
-                        connection_events.write(ConnectionEvent {
-                            address: server.address.clone(),
-                        });
-                        server_list.servers.insert(0, server);
-                    }
+        ListItemButton::Edit(list_item_entity) => {
+            let list_item = list_items.get(*list_item_entity).unwrap();
+            match list_item {
+                ListItem::World(path) => {
+                    configured_world.edit(path);
+                    gui_state.set(GuiState::WorldConfiguration);
                 }
+                _ => (),
             }
-            ListItemButton::Edit(list_item_entity) => {
-                let (_, _, list_item) = list_items.get(*list_item_entity).unwrap();
-                match list_item {
-                    ListItem::World(path) => {
-                        configured_world.edit(path);
-                        gui_state.set(GuiState::WorldConfiguration);
-                    }
-                    _ => (),
+        }
+        ListItemButton::Delete(list_item_entity) => {
+            let list_item = list_items.get(*list_item_entity).unwrap();
+
+            match list_item {
+                ListItem::World(path) => {
+                    commands.entity(*list_item_entity).despawn();
+
+                    if let Err(e) = std::fs::remove_file(path) {
+                        warn!("Encountered error when deleting a world: {e}");
+                    };
                 }
-            }
-            ListItemButton::Delete(list_item_entity) => {
-                let (_, _, list_item) = list_items.get(*list_item_entity).unwrap();
-
-                match list_item {
-                    ListItem::World(path) => {
-                        commands.entity(*list_item_entity).despawn();
-
-                        if let Err(e) = std::fs::remove_file(path) {
-                            warn!("Encountered error when deleting a world: {e}");
-                        };
-                    }
-                    ListItem::Server(index) => {
-                        let (entity, mut server_list) = server_list.single_mut().unwrap();
-                        server_list.servers.remove(*index);
-                        server_list.save();
-                        commands
-                            .entity(entity)
-                            .despawn_related::<Children>()
-                            .with_children(|parent| server_list.build(parent));
-                    }
+                ListItem::Server(index) => {
+                    let (entity, mut server_list) = server_list.single_mut().unwrap();
+                    server_list.servers.remove(*index);
+                    server_list.save();
+                    commands
+                        .entity(entity)
+                        .despawn_related::<Children>()
+                        .with_children(|parent| server_list.build(parent));
                 }
             }
         }
     }
 }
 
-fn handle_main_button_clicks(
+fn connect(server_input: &TextBox, connection_events: &mut MessageWriter<ConnectionEvent>) {
+    let address = server_input.text.clone();
+    if address.is_empty() {
+        return;
+    }
+
+    // The server is added as a list item in clear_search if it successfully connects
+    connection_events.write(ConnectionEvent { address });
+}
+
+fn main_buttons(
+    mut press: On<PointerPress>,
+    buttons: Query<&MainButton>,
     mut gui_state: ResMut<NextState<GuiState>>,
-    keys: Res<ButtonInput<KeyCode>>,
     mut configured_world: ResMut<super::world_configuration::ConfiguredWorld>,
-    buttons: Query<(&Interaction, &MainButton, &InheritedVisibility)>,
     server_input: Query<&TextBox, With<ServerTextBox>>,
     mut connection_events: MessageWriter<ConnectionEvent>,
 ) {
-    for (interaction, button, visibility) in buttons.iter() {
-        let connect_with_enter =
-            keys.just_pressed(KeyCode::Enter) && *button == MainButton::Connect && visibility.get();
-        if *interaction != Interaction::Pressed && !connect_with_enter {
-            continue;
-        }
+    if press.button != PointerButton::Primary {
+        return;
+    }
+    let Ok(button) = buttons.get(press.entity) else {
+        return;
+    };
+    press.propagate(false);
 
-        match button {
-            MainButton::NewWorld => {
-                if Settings::data_dir()
-                    .join("fmc_server/server")
-                    .with_extension(std::env::consts::EXE_EXTENSION)
-                    .exists()
-                {
-                    configured_world.new_world();
-                    gui_state.set(GuiState::WorldConfiguration);
-                }
-            }
-            MainButton::Connect => {
-                let address = server_input.single().unwrap().text.clone();
-                if address.is_empty() {
-                    continue;
-                }
-
-                // The server is added as a list item in clear_search if it successfully connects
-                connection_events.write(ConnectionEvent {
-                    address: address.clone(),
-                });
+    match button {
+        MainButton::NewWorld => {
+            if Settings::data_dir()
+                .join("fmc_server/server")
+                .with_extension(std::env::consts::EXE_EXTENSION)
+                .exists()
+            {
+                configured_world.new_world();
+                gui_state.set(GuiState::WorldConfiguration);
             }
         }
+        MainButton::Connect => {
+            connect(server_input.single().unwrap(), &mut connection_events);
+        }
+    }
+}
+
+fn connect_with_enter(
+    keys: Res<ButtonInput<KeyCode>>,
+    buttons: Query<(&MainButton, &InheritedVisibility)>,
+    server_input: Query<&TextBox, With<ServerTextBox>>,
+    mut connection_events: MessageWriter<ConnectionEvent>,
+) {
+    if !keys.just_pressed(KeyCode::Enter) {
+        return;
+    }
+
+    let connect_visible = buttons
+        .iter()
+        .any(|(button, visibility)| *button == MainButton::Connect && visibility.get());
+    if connect_visible {
+        connect(server_input.single().unwrap(), &mut connection_events);
     }
 }
 
 fn switch_tab(
-    mut tab_buttons: Query<(&Tabs, &Interaction, &mut Node, &mut BackgroundColor)>,
-    mut tab_content: Query<(&mut Node, &mut Visibility, &Tabs), Without<Interaction>>,
+    mut press: On<PointerPress>,
+    mut tab_buttons: Query<(&Tabs, &mut Node, &mut BackgroundColor), With<TabButton>>,
+    mut tab_content: Query<(&mut Node, &mut Visibility, &Tabs), Without<TabButton>>,
 ) {
-    let mut clicked_tab = None;
-    for (tab, interaction, _, _) in tab_buttons.iter() {
-        if *interaction == Interaction::Pressed {
-            clicked_tab = Some(*tab);
-            break;
-        }
+    if press.button != PointerButton::Primary {
+        return;
     }
-    let Some(clicked_tab) = clicked_tab else {
+    let Ok((&clicked_tab, _, _)) = tab_buttons.get(press.entity) else {
         return;
     };
+    press.propagate(false);
 
-    for (tab, interaction, mut node, mut color) in tab_buttons.iter_mut() {
+    for (tab, mut node, mut color) in tab_buttons.iter_mut() {
         if clicked_tab == *tab {
             node.height = Val::Px(24.0);
             node.margin = UiRect::top(BASE_SIZE * 3.0);

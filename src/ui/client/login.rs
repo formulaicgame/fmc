@@ -1,4 +1,7 @@
-use bevy::prelude::*;
+use bevy::{
+    picking::{events::PointerPress, pointer::PointerButton},
+    prelude::*,
+};
 
 use super::{GuiState, Interface, Interfaces};
 use crate::{
@@ -10,7 +13,8 @@ pub struct LoginPlugin;
 impl Plugin for LoginPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(Startup, interface_setup)
-            .add_systems(Update, press_login_button.run_if(in_state(GuiState::Login)));
+            .add_systems(Update, login_with_enter.run_if(in_state(GuiState::Login)))
+            .add_observer(press_login_button);
     }
 }
 
@@ -73,26 +77,47 @@ fn interface_setup(mut commands: Commands, mut interfaces: ResMut<Interfaces>) {
 }
 
 fn press_login_button(
+    mut press: On<PointerPress>,
+    mut ui_state: ResMut<NextState<GuiState>>,
+    mut identity: ResMut<Identity>,
+    username: Query<&TextBox, With<Username>>,
+    login_button: Query<(), With<LoginButton>>,
+) {
+    if press.button != PointerButton::Primary || !login_button.contains(press.entity) {
+        return;
+    }
+    press.propagate(false);
+
+    let username = &username.single().unwrap().text;
+
+    if username.is_empty() {
+        return;
+    }
+
+    identity.username = username.clone();
+    identity.save();
+
+    ui_state.set(GuiState::MainMenu);
+}
+
+fn login_with_enter(
     mut ui_state: ResMut<NextState<GuiState>>,
     mut identity: ResMut<Identity>,
     keys: Res<ButtonInput<KeyCode>>,
     username: Query<&TextBox, With<Username>>,
-    login_button: Query<&Interaction, (Changed<Interaction>, With<LoginButton>)>,
 ) {
-    if login_button
-        .single()
-        .is_ok_and(|interaction| *interaction == Interaction::Pressed)
-        || keys.just_pressed(KeyCode::Enter)
-    {
-        let username = &username.single().unwrap().text;
-
-        if username.is_empty() {
-            return;
-        }
-
-        identity.username = username.clone();
-        identity.save();
-
-        ui_state.set(GuiState::MainMenu);
+    if !keys.just_pressed(KeyCode::Enter) {
+        return;
     }
+
+    let username = &username.single().unwrap().text;
+
+    if username.is_empty() {
+        return;
+    }
+
+    identity.username = username.clone();
+    identity.save();
+
+    ui_state.set(GuiState::MainMenu);
 }
