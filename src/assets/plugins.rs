@@ -5,6 +5,7 @@ use bevy::{
     camera::primitives::Aabb,
     ecs::message::MessageCursor,
     gltf::Gltf,
+    input::mouse::{AccumulatedMouseScroll, MouseScrollPixelsPerLine},
     math::{Mat3A, Vec3A},
     picking::pointer::PointerButton,
     prelude::*,
@@ -548,11 +549,21 @@ impl WasmHost {
             .and_then(|(window, _)| window.cursor_position())
             .map(|position| wit::fmc::api::math::Vec2::from(position / ui_scale));
 
+        let scroll = if input_blocked {
+            Vec2::ZERO
+        } else {
+            world
+                .resource::<AccumulatedMouseScroll>()
+                .to_lines(world.resource::<MouseScrollPixelsPerLine>())
+                .delta
+        };
+
         self.mouse = wit::Mouse {
             just_pressed: difference(&pressed, &input_just_pressed, &self.mouse.pressed),
             just_released: difference(&self.mouse.pressed, &input_just_released, &pressed),
             pressed,
             position,
+            scroll: wit::fmc::api::math::Vec2::from(scroll),
         };
     }
 }
@@ -583,6 +594,7 @@ impl wit::Mouse {
             just_pressed: Vec::new(),
             just_released: Vec::new(),
             position: None,
+            scroll: wit::fmc::api::math::Vec2::from(Vec2::ZERO),
         }
     }
 }

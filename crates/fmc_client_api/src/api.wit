@@ -89,7 +89,8 @@ interface input {
         pressed: list<mouse-button>,
         just-pressed: list<mouse-button>,
         just-released: list<mouse-button>,
-        position: option<vec2>
+        position: option<vec2>,
+        scroll: vec2
     }
 }
 
