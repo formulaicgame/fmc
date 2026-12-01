@@ -12,6 +12,7 @@ use bevy::{
     math::DVec3,
     mesh::Indices,
     prelude::*,
+    world_serialization::WorldInstanceReady,
 };
 use fmc_protocol::messages;
 
@@ -27,6 +28,7 @@ pub struct ModelPlugin;
 impl Plugin for ModelPlugin {
     fn build(&self, app: &mut App) {
         app.insert_resource(ModelEntities::default())
+            .add_observer(on_model_spawn)
             .add_systems(
                 PostUpdate,
                 (advance_transitions, expire_completed_transitions),
@@ -34,7 +36,6 @@ impl Plugin for ModelPlugin {
             .add_systems(
                 Update,
                 (
-                    on_model_spawn,
                     handle_normal_models,
                     handle_custom_models,
                     update_model_asset,
@@ -62,16 +63,14 @@ struct Bones(HashMap<usize, Entity>);
 
 // Map of the bones + points all animation targets to one central AnimationPlayer at the root entity.
 fn on_model_spawn(
+    scene: On<WorldInstanceReady>,
     mut commands: Commands,
     models: Res<Models>,
     gltf_nodes: Res<Assets<GltfNode>>,
     gltfs: Res<Assets<Gltf>>,
     children: Query<&Children>,
     mut animation_targets: Query<(&Name, Option<&mut AnimatedBy>)>,
-    mut added_scenes: Query<
-        (Entity, &Model),
-        (With<AnimationPlayer>, With<WorldAssetRoot>, Added<Children>),
-    >,
+    model_query: Query<&Model, With<AnimationPlayer>>,
 ) {
     fn traverse_bones(
         root: Entity,
@@ -108,28 +107,27 @@ fn on_model_spawn(
         }
     }
 
-    for (root_entity, model) in added_scenes.iter_mut() {
-        let Model::Asset(id) = model else {
-            continue;
-        };
+    let root_entity = scene.entity;
+    let Ok(Model::Asset(id)) = model_query.get(root_entity) else {
+        return;
+    };
 
-        let model_config = models.get_config(id).unwrap();
+    let model_config = models.get_config(id).unwrap();
 
-        let gltf = gltfs.get(&model_config.gltf_handle).unwrap();
+    let gltf = gltfs.get(&model_config.gltf_handle).unwrap();
 
-        let mut bones = Bones::default();
-        traverse_bones(
-            root_entity,
-            root_entity,
-            &mut bones,
-            &gltf,
-            &gltf_nodes,
-            &children,
-            &mut animation_targets,
-        );
+    let mut bones = Bones::default();
+    traverse_bones(
+        root_entity,
+        root_entity,
+        &mut bones,
+        &gltf,
+        &gltf_nodes,
+        &children,
+        &mut animation_targets,
+    );
 
-        commands.entity(root_entity).try_insert(bones);
-    }
+    commands.entity(root_entity).try_insert(bones);
 }
 
 // TODO: Small fix from bevy's implementation, will probably be fixed in 0.16
