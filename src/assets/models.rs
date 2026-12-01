@@ -606,7 +606,7 @@ impl JsonModel {
             0.020592665,
             0.8911042,
         ));
-        let aabb = mesh.compute_aabb().unwrap();
+        let aabb = mesh.get_aabb().unwrap();
         let height = aabb.half_extents.y * 2.0;
 
         let mut animation = AnimationClip::default();
@@ -779,7 +779,7 @@ fn on_gltf_load(
             let gltf_mesh = gltf_meshes.get(mesh_handle).unwrap();
             for primitive in gltf_mesh.primitives.iter() {
                 let mesh = meshes.get(&primitive.mesh).unwrap();
-                if let Some(aabb) = mesh.compute_aabb() {
+                if let Some(aabb) = mesh.get_aabb() {
                     min = min.min(translation + aabb.min());
                     max = max.max(translation + aabb.max());
                 }

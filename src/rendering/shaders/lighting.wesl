@@ -1,7 +1,7 @@
-#define_import_path fmc::lighting
-
-#import bevy_pbr::mesh_view_bindings::lights
-#import bevy_pbr::mesh_view_types::Fog
+import bevy_pbr::render::{
+    mesh_view_bindings::lights,
+    mesh_view_types::Fog,
+};
 
 const VOID_COLOR: vec3<f32> = vec3<f32>(0.0003, 0.0005, 0.0012);
 

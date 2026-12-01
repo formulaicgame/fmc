@@ -1,19 +1,19 @@
-#import bevy_pbr::mesh_view_bindings::{
+import bevy_pbr::render::mesh_view_bindings::{
     view,
     lights,
-    fog
-}
+    fog,
+};
 
-#import bevy_core_pipeline::tonemapping::{
+import bevy_core_pipeline::tonemapping::{
     screen_space_dither,
-    tone_mapping
-} 
+    tone_mapping,
+};
 
-#import bevy_pbr::forward_io::VertexOutput
+import bevy_pbr::render::forward_io::VertexOutput;
 
-#import bevy_render::maths::{PI, HALF_PI, powsafe}
+import bevy_render::maths::{PI, HALF_PI, powsafe};
 
-#import fmc::lighting::{sun_height, brightness, fog_color, VOID_COLOR}
+import fmc::rendering::shaders::lighting::{sun_height, brightness, fog_color, VOID_COLOR};
 
 const HORIZON = -0.05;
 
@@ -24,11 +24,11 @@ struct SkyMaterialUniform {
     sun_angle: f32,
 };
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0)
+@group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<uniform> material: SkyMaterialUniform;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1)
+@group(constants::MATERIAL_BIND_GROUP) @binding(1)
 var texture: texture_2d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2)
+@group(constants::MATERIAL_BIND_GROUP) @binding(2)
 var texture_sampler: sampler;
 
 @fragment
@@ -37,9 +37,9 @@ fn fragment(
 ) -> @location(0) vec4<f32> {
     var output_color: vec4<f32>;
 
-#ifdef VERTEX_UVS_A
-    output_color = textureSample(texture, texture_sampler, in.uv);
-#endif
+    @if(VERTEX_UVS_A) {
+        output_color = textureSample(texture, texture_sampler, in.uv);
+    }
 
     // Move fragment position to be relative to the origin. All calculations are 
     // done assuming a unit circle.
@@ -66,18 +66,18 @@ fn fragment(
     // Filter out stars/moon/sun when below horizon
     output_color = mix(sky_color, output_color, step(HORIZON, position.y));
 
-#ifdef TONEMAP_IN_SHADER
-    // output_color = tone_mapping(output_color, view.color_grading);
-#ifdef DEBAND_DITHER
-    var output_rgb = output_color.rgb;
-    output_rgb = powsafe(output_rgb, 1.0 / 2.2);
-    output_rgb += screen_space_dither(in.position.xy);
-    // This conversion back to linear space is required because our output texture format is
-    // SRGB; the GPU will assume our output is linear and will apply an SRGB conversion.
-    output_rgb = powsafe(output_rgb, 2.2);
-    output_color = vec4(output_rgb, output_color.a);
-#endif
-#endif
+    @if(TONEMAP_IN_SHADER) {
+        // output_color = tone_mapping(output_color, view.color_grading);
+        @if(DEBAND_DITHER) {
+            var output_rgb = output_color.rgb;
+            output_rgb = powsafe(output_rgb, 1.0 / 2.2);
+            output_rgb += screen_space_dither(in.position.xy);
+            // This conversion back to linear space is required because our output texture format is
+            // SRGB; the GPU will assume our output is linear and will apply an SRGB conversion.
+            output_rgb = powsafe(output_rgb, 2.2);
+            output_color = vec4(output_rgb, output_color.a);
+        }
+    }
 //#ifdef PREMULTIPLY_ALPHA
 //    output_color = premultiply_alpha(material.flags, output_color);
 //#endif

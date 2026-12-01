@@ -2,7 +2,6 @@ use std::f32::consts::{PI, TAU};
 
 use bevy::{
     asset::RenderAssetUsages,
-    math::primitives::Sphere,
     mesh::{Indices, PrimitiveTopology, SphereKind},
     prelude::*,
     transform::TransformSystems,

@@ -1168,7 +1168,8 @@ impl Widgets for ChildSpawnerCommands<'_> {
     fn spawn_tab<'a>(&'a mut self, text: &str, width: Val, active: bool) -> EntityCommands<'a> {
         let mut entity_commands = if active {
             self.spawn((
-                Button,
+                FocusPolicy::Block,
+                Interaction::default(),
                 Node {
                     width,
                     height: BASE_SIZE * 24.0,
@@ -1201,7 +1202,8 @@ impl Widgets for ChildSpawnerCommands<'_> {
             ))
         } else {
             self.spawn((
-                Button,
+                FocusPolicy::Block,
+                Interaction::default(),
                 Node {
                     width,
                     height: BASE_SIZE * 24.0,

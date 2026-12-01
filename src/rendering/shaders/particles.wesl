@@ -1,14 +1,14 @@
-#import bevy_pbr::{
+import bevy_pbr::render::{
     mesh_functions,
     view_transformations::position_world_to_clip,
     mesh_view_bindings::{lights, globals, view},
     utils::{
         rand_range_u,
-        rand_f
-    }
-}
+        rand_f,
+    },
+};
 
-#import fmc::lighting::get_light
+import fmc::rendering::shaders::lighting::get_light;
 
 struct ParticleMaterialUniform {
     base_color: vec4<f32>,
@@ -18,15 +18,15 @@ struct ParticleMaterialUniform {
     origin: vec3<i32>,
 }
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0)
+@group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<uniform> material: ParticleMaterialUniform;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1)
+@group(constants::MATERIAL_BIND_GROUP) @binding(1)
 var texture: texture_2d_array<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2)
+@group(constants::MATERIAL_BIND_GROUP) @binding(2)
 var texture_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(3)
+@group(constants::MATERIAL_BIND_GROUP) @binding(3)
 var light_texture: texture_3d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(4)
+@group(constants::MATERIAL_BIND_GROUP) @binding(4)
 var light_texture_sampler: sampler;
 
 struct VertexInput {
@@ -39,7 +39,7 @@ struct VertexInput {
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(1) uv: vec2<f32>,
-    @location(2) mesh_tag: u32,
+    @location(2) @interpolate(flat) mesh_tag: u32,
     @location(3) world_position: vec4<f32>,
 }
 

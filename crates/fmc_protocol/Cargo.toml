@@ -11,7 +11,7 @@ default = ["bevy"]
 bevy = ["dep:bevy_ecs"]
 
 [dependencies]
-bevy_ecs = { version = "0.19.1", default-features = false, features = ["std"], optional = true }
+bevy_ecs = { version = "0.20.1", default-features = false, features = ["std"], optional = true }
 glam.workspace = true
 serde.workspace = true
 bincode.workspace = true

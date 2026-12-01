@@ -1,140 +1,118 @@
-#import bevy_pbr::{
+import bevy_pbr::render::{
     mesh_functions,
     pbr_functions,
     pbr_bindings,
     pbr_types,
     view_transformations,
+    skinning,
     mesh_view_bindings::{
         view,
-        fog,
-        lights
+        lights,
     },
-}
+};
 
-#ifdef SCREEN_SPACE_AMBIENT_OCCLUSION
-#import bevy_pbr::gtao_utils::gtao_multibounce
-#endif
+@if(DISTANCE_FOG)
+import bevy_pbr::render::mesh_view_bindings::fog;
 
-#import bevy_render::maths::powsafe
+import bevy_render::maths::powsafe;
 
-#import fmc::lighting::get_light
-#import bevy_core_pipeline::tonemapping:: {
+import fmc::rendering::shaders::lighting::get_light;
+import bevy_core_pipeline::tonemapping::{
     screen_space_dither,
     tone_mapping,
-}
+};
 
-#ifdef OIT_ENABLED
-#import bevy_core_pipeline::oit::oit_draw
-#endif
+@if(MATERIAL_OIT_ENABLED)
+import bevy_core_pipeline::oit::draw::oit_draw;
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(31)
+@group(constants::MATERIAL_BIND_GROUP) @binding(31)
 var block_textures: texture_2d_array<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(32)
+@group(constants::MATERIAL_BIND_GROUP) @binding(32)
 var block_textures_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(33)
+@group(constants::MATERIAL_BIND_GROUP) @binding(33)
 var light_texture: texture_3d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(34)
+@group(constants::MATERIAL_BIND_GROUP) @binding(34)
 var light_texture_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(35)
+@group(constants::MATERIAL_BIND_GROUP) @binding(35)
 var<uniform> origin: vec3<i32>;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
-#ifdef VERTEX_POSITIONS
+    @if(VERTEX_POSITIONS)
     @location(0) position: vec3<f32>,
-#endif
-#ifdef VERTEX_NORMALS
+    @if(VERTEX_NORMALS)
     @location(1) normal: vec3<f32>,
-#endif
-#ifdef VERTEX_UVS_A
+    @if(VERTEX_UVS_A)
     @location(2) uv: vec2<f32>,
-#endif
-#ifdef VERTEX_UVS_B
+    @if(VERTEX_UVS_B)
     @location(3) uv_b: vec2<f32>,
-#endif
-#ifdef VERTEX_TANGENTS
+    @if(VERTEX_TANGENTS)
     @location(4) tangent: vec4<f32>,
-#endif
-#ifdef VERTEX_COLORS
+    @if(VERTEX_COLORS)
     @location(5) color: vec4<f32>,
-#endif
-#ifdef SKINNED
+    @if(SKINNED)
     @location(6) joint_indices: vec4<u32>,
+    @if(SKINNED)
     @location(7) joint_weights: vec4<f32>,
-#endif
-#ifdef BLOCK_TEXTURE
-    @location(8) block_texture_index: u32
-#endif
-#ifdef MORPH_TARGETS
+    @if(BLOCK_TEXTURE)
+    @location(8) block_texture_index: u32,
+    @if(MORPH_TARGETS)
     @builtin(vertex_index) index: u32,
-#endif
 };
 
 struct VertexOutput {
     @builtin(position) position: vec4<f32>,
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
-#ifdef VERTEX_UVS_A
+    @if(VERTEX_UVS_A)
     @location(2) uv: vec2<f32>,
-#endif
-#ifdef VERTEX_TANGENTS
+    @if(VERTEX_TANGENTS)
     @location(3) world_tangent: vec4<f32>,
-#endif
-#ifdef VERTEX_COLORS
+    @if(VERTEX_COLORS)
     @location(4) color: vec4<f32>,
-#endif
-#ifdef BLOCK_TEXTURE
-    @location(5) block_texture_index: i32,
-#endif
+    @if(BLOCK_TEXTURE)
+    @location(5) @interpolate(flat) block_texture_index: i32,
 };
 
 @vertex
 fn vertex(vertex: Vertex) -> VertexOutput {
     var out: VertexOutput;
 
-#ifdef SKINNED
-    var world_from_local = bevy_pbr::skinning::skin_model(
+@if(SKINNED)
+    var world_from_local = skinning::skin_model(
         vertex.joint_indices,
         vertex.joint_weights,
         vertex.instance_index
     );
-#else
+@else
     // Use vertex_no_morph.instance_index instead of vertex.instance_index to work around a wgpu dx12 bug.
     // See https://github.com/gfx-rs/naga/issues/2416 .
     var world_from_local = mesh_functions::get_world_from_local(vertex.instance_index);
-#endif
 
-#ifdef VERTEX_NORMALS
-#ifdef SKINNED
-    out.world_normal = bevy_pbr::skinning::skin_normals(world_from_local, vertex.normal);
-#else
+@if(VERTEX_NORMALS && SKINNED)
+    out.world_normal = skinning::skin_normals(world_from_local, vertex.normal);
+@if(VERTEX_NORMALS && !SKINNED)
     out.world_normal = mesh_functions::mesh_normal_local_to_world(vertex.normal, vertex.instance_index);
-#endif
-#endif
 
-#ifdef VERTEX_POSITIONS
+@if(VERTEX_POSITIONS) {
     out.world_position = mesh_functions::mesh_position_local_to_world(
         world_from_local,
         vec4<f32>(vertex.position, 1.0)
     );
     out.position = view_transformations::position_world_to_clip(out.world_position.xyz);
-#endif
+}
 
-#ifdef VERTEX_UVS
+@if(VERTEX_UVS)
     out.uv = vertex.uv;
-#endif
 
-#ifdef VERTEX_TANGENTS
+@if(VERTEX_TANGENTS)
     out.world_tangent = mesh_functions::mesh_tangent_local_to_world(world_from_local, vertex.tangent, vertex.instance_index);
-#endif
 
-#ifdef VERTEX_COLORS
+@if(VERTEX_COLORS)
     out.color = vertex.color;
-#endif
 
-#ifdef BLOCK_TEXTURE
+@if(BLOCK_TEXTURE)
     out.block_texture_index = i32(vertex.block_texture_index);
-#endif
 
     return out;
 }
@@ -143,13 +121,10 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     var output_color: vec4<f32> = pbr_bindings::material.base_color;
 
-#ifdef VERTEX_UVS
-#ifdef BLOCK_TEXTURE
+@if(VERTEX_UVS && BLOCK_TEXTURE)
     output_color = output_color * textureSample(block_textures, block_textures_sampler, in.uv, in.block_texture_index);
-#endif
-#endif
 
-#ifdef VERTEX_UVS
+@if(VERTEX_UVS) {
     // TODO: Since this blends with the color below it the perspective is ruined at an angle. Hard to explain
     //       in words, but can be seen easily. Some squares appear larger than expected when indented.
     //       If the texture of the block it is applied to is passed together with the depth map we could offset
@@ -209,33 +184,32 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
             let sample = textureSampleBias(pbr_bindings::depth_map_texture, pbr_bindings::depth_map_sampler, uv, view.mip_bias);
             if sample.a < 0.1 {
                 let color = vec4(0.0, 0.0, 0.0, 0.85);
-#ifdef OIT_ENABLED
-                oit_draw(in.position, color);
-                discard;
-#else
-                output_color = color;
-                return output_color;
-#endif
+                @if(MATERIAL_OIT_ENABLED) {
+                    oit_draw(in.position, color);
+                    discard;
+                } @else {
+                    output_color = color;
+                    return output_color;
+                }
             }
         }
 
-#ifdef OIT_ENABLED
-        oit_draw(in.position, vec4(0.0, 0.0, 0.0, 0.45));
-        if true {
-            discard;
+        @if(MATERIAL_OIT_ENABLED) {
+            oit_draw(in.position, vec4(0.0, 0.0, 0.0, 0.45));
+            if true {
+                discard;
+            }
         }
-#endif
         return vec4(0.0, 0.0, 0.0, 0.45);
         //if i > 16 {
         //    let sample = textureSampleBias(pbr_bindings::depth_map_texture, pbr_bindings::depth_map_sampler, uv + offset, view.mip_bias);
 
         //}
     }
-#endif
+}
 
-#ifdef VERTEX_COLORS
+@if(VERTEX_COLORS)
     output_color = output_color * in.color;
-#endif
 
     // TODO: The 1.2 is a scaling factor to make it look bright enough, idk if it's the models
     // themselves or something else in the shader that makes them darker than they should be.
@@ -259,37 +233,38 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let deflection: f32 = 0.5 + (1.0 - abs(dot(vec2(1.0, 0.0), in.world_normal.xz))) * (0.3 + top_deflection);
     output_color = vec4(output_color.rgb * deflection, output_color.a);
 
-#ifdef VERTEX_UVS
+@if(VERTEX_UVS)
     if ((pbr_bindings::material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_BASE_COLOR_TEXTURE_BIT) != 0u) {
         output_color = output_color * textureSampleBias(pbr_bindings::base_color_texture, pbr_bindings::base_color_sampler, in.uv, view.mip_bias);
     }
-#endif
 
-    output_color = pbr_functions::alpha_discard(pbr_bindings::material, output_color);
+    output_color = pbr_functions::alpha_discard(
+        pbr_bindings::material.flags,
+        pbr_bindings::material.alpha_cutoff,
+        output_color,
+    );
 
 // TODO: Wrong, see block shader for how it should be applied
-#ifdef DISTANCE_FOG
+@if(DISTANCE_FOG)
     // fog
     if ((pbr_bindings::material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u) {
         output_color = pbr_functions::apply_fog(fog, output_color, in.world_position.xyz, view.world_position.xyz, in.position.xy);
     }
-#endif // DISTANCE_FOG
 
-#ifdef TONEMAP_IN_SHADER
+@if(TONEMAP_IN_SHADER) {
     // TODO: This makes the colors so bland...
     //output_color = tone_mapping(output_color, view.color_grading);
-#ifdef DEBAND_DITHER
-    var output_rgb = output_color.rgb;
-    output_rgb = powsafe(output_rgb, 1.0 / 2.2);
-    output_rgb = output_rgb + screen_space_dither(in.position.xy);
-    // This conversion back to linear space is required because our output texture format is
-    // SRGB; the GPU will assume our output is linear and will apply an SRGB conversion.
-    output_rgb = powsafe(output_rgb, 2.2);
-    output_color = vec4(output_rgb, output_color.a);
-#endif
-#endif
-#ifdef PREMULTIPLY_ALPHA
+    @if(DEBAND_DITHER) {
+        var output_rgb = output_color.rgb;
+        output_rgb = powsafe(output_rgb, 1.0 / 2.2);
+        output_rgb = output_rgb + screen_space_dither(in.position.xy);
+        // This conversion back to linear space is required because our output texture format is
+        // SRGB; the GPU will assume our output is linear and will apply an SRGB conversion.
+        output_rgb = powsafe(output_rgb, 2.2);
+        output_color = vec4(output_rgb, output_color.a);
+    }
+}
+@if(PREMULTIPLY_ALPHA)
     output_color = pbr_functions::premultiply_alpha(pbr_bindings::material.flags, output_color);
-#endif
     return output_color;
 }

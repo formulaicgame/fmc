@@ -1,24 +1,26 @@
-#import bevy_pbr::{
+import bevy_pbr::render::{
     mesh_functions,
     view_transformations::position_world_to_clip,
     pbr_functions::premultiply_alpha,
     pbr_types,
-    mesh_view_bindings::{globals, lights, view, fog, oit_layers, oit_layer_ids, oit_settings},
-    mesh_view_types::{FOG_MODE_OFF, Fog}
-}
+    mesh_view_bindings::{globals, lights, view},
+    mesh_view_types::{FOG_MODE_OFF, Fog},
+};
 
-#import bevy_core_pipeline::tonemapping::{
+@if(DISTANCE_FOG)
+import bevy_pbr::render::mesh_view_bindings::fog;
+
+import bevy_core_pipeline::tonemapping::{
     screen_space_dither,
-    tone_mapping
-} 
+    tone_mapping,
+};
 
-#import bevy_render::maths::{powsafe, HALF_PI}
+import bevy_render::maths::{powsafe, HALF_PI};
 
-#import fmc::lighting::{get_light, fog_color}
+import fmc::rendering::shaders::lighting::{get_light, fog_color};
 
-#ifdef OIT_ENABLED
-    #import bevy_core_pipeline::oit::oit_draw
-#endif // OIT_ENABLED
+@if(MATERIAL_OIT_ENABLED)
+import bevy_core_pipeline::oit::draw::oit_draw;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -33,7 +35,7 @@ struct VertexOutput {
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
-    @location(3) texture_index: i32,
+    @location(3) @interpolate(flat) texture_index: i32,
 };
 
 // NOTE: 0,0 is top left corner
@@ -132,15 +134,15 @@ struct BlockMaterial {
     animation_frames: u32,
 };
 
-@group(#{MATERIAL_BIND_GROUP}) @binding(0)
+@group(constants::MATERIAL_BIND_GROUP) @binding(0)
 var<uniform> material: BlockMaterial;
-@group(#{MATERIAL_BIND_GROUP}) @binding(1)
+@group(constants::MATERIAL_BIND_GROUP) @binding(1)
 var texture_array: texture_2d_array<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(2)
+@group(constants::MATERIAL_BIND_GROUP) @binding(2)
 var texture_array_sampler: sampler;
-@group(#{MATERIAL_BIND_GROUP}) @binding(3)
+@group(constants::MATERIAL_BIND_GROUP) @binding(3)
 var light_texture: texture_3d<f32>;
-@group(#{MATERIAL_BIND_GROUP}) @binding(4)
+@group(constants::MATERIAL_BIND_GROUP) @binding(4)
 var light_texture_sampler: sampler;
 
 @fragment
@@ -149,7 +151,7 @@ fn fragment(
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
-    @location(3) texture_index: i32,
+    @location(3) @interpolate(flat) texture_index: i32,
 ) -> @location(0) vec4<f32> {
     var output_color: vec4<f32> = material.base_color;
 
@@ -188,43 +190,43 @@ fn fragment(
     //    output_color.a = alpha;
     //}
 
-#ifdef DISTANCE_FOG
-    //if ((material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u) {
-    var fog_copy = fog;
-    // TODO: Tinting the rgb of the ambient light at sunrise/sunset could
-    // be nice? Or access to the sun position is needed, but we can't have that.
-    fog_copy.base_color = fog_color(fog);
-    output_color = apply_fog(fog_copy, output_color, world_position);
-    //}
-#endif // DISTANCE_FOG
-
-#ifdef TONEMAP_IN_SHADER
-    // TODO: Makes it look so bland...
-    //output_color = tone_mapping(output_color, view.color_grading);
-#ifdef DEBAND_DITHER
-    var output_rgb = output_color.rgb;
-    output_rgb = powsafe(output_rgb, 1.0 / 2.2);
-    output_rgb += screen_space_dither(frag_coord.xy);
-    // This conversion back to linear space is required because our output texture format is
-    // SRGB; the GPU will assume our output is linear and will apply an SRGB conversion.
-    output_rgb = powsafe(output_rgb, 2.2);
-    output_color = vec4(output_rgb, output_color.a);
-#endif
-#endif
-
-#ifdef OIT_ENABLED
-    // OIT_ENABLED is only set when the alpha mode is AlphaMode::Blend, but
-    // check anyway in case they change it.
-    let alpha_mode = material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
-    if alpha_mode != pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE {
-        oit_draw(frag_coord, output_color);
-        discard;
+    @if(DISTANCE_FOG) {
+        //if ((material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u) {
+        var fog_copy = fog;
+        // TODO: Tinting the rgb of the ambient light at sunrise/sunset could
+        // be nice? Or access to the sun position is needed, but we can't have that.
+        fog_copy.base_color = fog_color(fog);
+        output_color = apply_fog(fog_copy, output_color, world_position);
+        //}
     }
-#endif // OIT_ENABLED
 
-#ifdef PREMULTIPLY_ALPHA
-    output_color = premultiply_alpha(material.flags, output_color);
-#endif
+    @if(TONEMAP_IN_SHADER) {
+        // TODO: Makes it look so bland...
+        //output_color = tone_mapping(output_color, view.color_grading);
+        @if(DEBAND_DITHER) {
+            var output_rgb = output_color.rgb;
+            output_rgb = powsafe(output_rgb, 1.0 / 2.2);
+            output_rgb += screen_space_dither(frag_coord.xy);
+            // This conversion back to linear space is required because our output texture format is
+            // SRGB; the GPU will assume our output is linear and will apply an SRGB conversion.
+            output_rgb = powsafe(output_rgb, 2.2);
+            output_color = vec4(output_rgb, output_color.a);
+        }
+    }
+
+    @if(MATERIAL_OIT_ENABLED) {
+        // MATERIAL_OIT_ENABLED is only set when the alpha mode is AlphaMode::Blend,
+        // AlphaMode::Premultiplied or AlphaMode::Add, but check anyway in case they change it.
+        let alpha_mode = material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
+        if alpha_mode != pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE {
+            oit_draw(frag_coord, vec4(output_color.rgb * output_color.a, output_color.a));
+            discard;
+        }
+    }
+
+    @if(PREMULTIPLY_ALPHA) {
+        output_color = premultiply_alpha(material.flags, output_color);
+    }
     return output_color;
 }
 
@@ -247,7 +249,7 @@ fn apply_fog(
     fog_color.a *= fog_color.a;
     // The input_color alpha and fog alpha are added to transition water opacity to opaque so that
     // you can only see through it at very sharp angles.
-    return vec4<f32>(mix(input_color.rgb, fog_color.rgb, fog_color.a), input_color.a + fog_color.a);
+    return vec4<f32>(mix(input_color.rgb, fog_color.rgb, fog_color.a), saturate(input_color.a + fog_color.a));
 }
 
 fn alpha_discard(material: BlockMaterial, output_color: vec4<f32>) -> vec4<f32> {
@@ -258,17 +260,17 @@ fn alpha_discard(material: BlockMaterial, output_color: vec4<f32>) -> vec4<f32> 
         color.a = 1.0;
     }
 
-#ifdef MAY_DISCARD
-    else if alpha_mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK {
-        if color.a >= material.alpha_cutoff {
-            // NOTE: If rendering as masked alpha and >= the cutoff, render as fully opaque
-            color.a = 1.0;
-        } else {
-            // NOTE: output_color.a < in.material.alpha_cutoff should not be rendered
-            discard;
+    @if(MAY_DISCARD) {
+        if alpha_mode == pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_MASK {
+            if color.a >= material.alpha_cutoff {
+                // NOTE: If rendering as masked alpha and >= the cutoff, render as fully opaque
+                color.a = 1.0;
+            } else {
+                // NOTE: output_color.a < in.material.alpha_cutoff should not be rendered
+                discard;
+            }
         }
     }
-#endif
 
     return color;
 }

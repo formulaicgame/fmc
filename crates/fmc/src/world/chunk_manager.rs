@@ -520,7 +520,9 @@ fn handle_chunk_loading_tasks(
 
             // Triggers 'traversal_subscriber' to run again so it can continue from
             // where it last stopped.
-            let mut iter = subscription_triggers.iter_many_mut(subscribers.iter());
+            let mut iter = subscription_triggers
+                .iter_many_mut(subscribers.iter())
+                .matched();
             while let Some(mut trigger) = iter.fetch_next() {
                 trigger.set_changed();
             }

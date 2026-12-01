@@ -42,7 +42,9 @@ impl Plugin for PausePlugin {
                         // 1-frame delayed, allowing access to the network client for the duration. The
                         // network client is considered invalid to interact with when not in
                         // GameState::Playing, and will panic if attempted (which we do here).
-                        .run_if(in_state(GuiState::PauseMenu).and(in_state(GameState::Playing))),
+                        .run_if(
+                            in_state(GuiState::PauseMenu).and_then(in_state(GameState::Playing)),
+                        ),
                     (pause_when_unfocused, server_settings).run_if(in_state(GameState::Playing)),
                 ),
             );

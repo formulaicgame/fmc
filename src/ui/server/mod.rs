@@ -7,7 +7,7 @@ use bevy::{
     input::keyboard::Key,
     picking::{
         Pickable,
-        events::{Pointer, Press, Release},
+        events::{PointerPress, PointerRelease},
         hover::Hovered,
         pointer::PointerButton,
     },
@@ -57,6 +57,9 @@ impl Plugin for ServerInterfacesPlugin {
 pub struct InterfaceNode {
     pub interface: Entity,
 }
+
+#[derive(Component, Default)]
+struct InterfaceButton;
 
 // Maps interface names to their root entity, e.g. "inventory", but NOT "inventory/equipment".
 // The interface names are extracted from their file names.
@@ -255,7 +258,7 @@ pub fn spawn_interface(
             });
         }
         NodeContent::Button(nodes) => {
-            entity_commands.insert((Button, Pickable::default()));
+            entity_commands.insert((InterfaceButton, Pickable::default()));
             entity_commands.with_children(|parent| {
                 for child_config in nodes.iter() {
                     let mut parent_entity_commands = parent.spawn_empty();
@@ -468,7 +471,7 @@ fn hover_events(
 }
 
 fn press_events(
-    press: On<Pointer<Press>>,
+    press: On<PointerPress>,
     targets: PointerTargets,
     mut interface_events: MessageWriter<InterfaceEvent>,
 ) {
@@ -492,7 +495,7 @@ fn press_events(
 }
 
 fn release_events(
-    release: On<Pointer<Release>>,
+    release: On<PointerRelease>,
     targets: PointerTargets,
     mut interface_events: MessageWriter<InterfaceEvent>,
 ) {
@@ -518,7 +521,7 @@ fn release_events(
 #[derive(SystemParam)]
 struct PointerTargets<'w, 's> {
     windows: Query<'w, 's, &'static CursorOptions, With<PrimaryWindow>>,
-    buttons: Query<'w, 's, &'static InterfaceNode, Or<(With<Button>, With<TextBox>)>>,
+    buttons: Query<'w, 's, &'static InterfaceNode, Or<(With<InterfaceButton>, With<TextBox>)>>,
     interfaces: Query<'w, 's, &'static Interface>,
 }
 

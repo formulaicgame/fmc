@@ -265,8 +265,9 @@ fn find_target(
 
         let chunk_position = ChunkPosition::from(transform.translation);
         for chunk_position in chunk_position.neighbourhood() {
-            for (entity, maybe_collider, maybe_block, model_transform) in
-                model_query.iter_many(entity_map.iter_entities(&chunk_position))
+            for (entity, maybe_collider, maybe_block, model_transform) in model_query
+                .iter_many(entity_map.iter_entities(&chunk_position))
+                .matched()
             {
                 if entity == player_entity {
                     continue;

@@ -153,7 +153,7 @@ fn spawn_effect(
         let particle_lifetime =
             effect.lifetime[0] + (effect.lifetime[1] - effect.lifetime[0]) * rand(seed);
 
-        let mesh_tag = MeshTag(seed);
+        let mesh_tag = MeshTag::new(seed);
 
         commands.spawn((
             Particle::new(

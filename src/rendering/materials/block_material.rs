@@ -9,7 +9,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-const BLOCK_SHADER: &str = "embedded://fmc/rendering/shaders/blocks.wgsl";
+const BLOCK_SHADER: &str = "embedded://fmc/rendering/shaders/blocks.wesl";
 
 pub struct BlockMaterialPlugin;
 impl Plugin for BlockMaterialPlugin {

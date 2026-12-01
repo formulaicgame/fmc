@@ -9,8 +9,9 @@ use serde::de::DeserializeOwned;
 use crate::{
     bevy::ecs::{
         message::Messages,
-        system::{FilteredResourcesMutParamBuilder, ParamBuilder, SystemParamBuilder},
-        world::{FilteredResourcesMut, FilteredResourcesMutBuilder},
+        query::QueryBuilder,
+        system::{ParamBuilder, QueryParamBuilder, SystemParamBuilder},
+        world::FilteredEntityMut,
     },
     networking::{NetworkMessage, NetworkSystems, Server},
     prelude::*,
@@ -24,7 +25,7 @@ pub struct PluginMessage<T> {
 }
 
 fn send_message<T>(
-    resources: &mut FilteredResourcesMut<'_, '_>,
+    resource: FilteredEntityMut,
     player_entity: Entity,
     plugin_data: &messages::PluginData,
 ) -> bool
@@ -34,8 +35,8 @@ where
     let Some(message) = T::from_message(plugin_data) else {
         return false;
     };
-    resources
-        .get_mut::<Messages<PluginMessage<T>>>()
+    resource
+        .into_mut::<Messages<PluginMessage<T>>>()
         .unwrap()
         .write(PluginMessage {
             player_entity,
@@ -45,7 +46,8 @@ where
 }
 
 struct RegisteredMessage {
-    send: fn(&mut FilteredResourcesMut<'_, '_>, Entity, &messages::PluginData) -> bool,
+    send: fn(FilteredEntityMut, Entity, &messages::PluginData) -> bool,
+    resource: Entity,
     plugin: &'static str,
     tag: Option<&'static str>,
     packet: &'static str,
@@ -55,7 +57,7 @@ struct RegisteredMessage {
 struct PluginMessageRegistry {
     messages: HashMap<(PluginId, u64), RegisteredMessage>,
     plugin_names: HashMap<PluginId, &'static str>,
-    access: Vec<fn(&mut FilteredResourcesMutBuilder)>,
+    access: Vec<fn(&mut QueryBuilder)>,
 }
 
 pub trait AddPluginMessage {
@@ -70,6 +72,10 @@ impl AddPluginMessage for App {
         T: PluginPacket + DeserializeOwned + Send + Sync + 'static,
     {
         self.add_message::<PluginMessage<T>>();
+        let resource = self
+            .world()
+            .resource_entity::<Messages<PluginMessage<T>>>()
+            .unwrap();
         let mut registry = self
             .world_mut()
             .get_resource_or_init::<PluginMessageRegistry>();
@@ -78,6 +84,7 @@ impl AddPluginMessage for App {
             (T::PLUGIN_ID, T::TAG_ID),
             RegisteredMessage {
                 send: send_message::<T>,
+                resource,
                 plugin: T::PLUGIN,
                 tag: T::TAG,
                 packet: std::any::type_name::<T>(),
@@ -91,7 +98,7 @@ impl AddPluginMessage for App {
 
         registry.plugin_names.insert(T::PLUGIN_ID, T::PLUGIN);
         registry.access.push(|builder| {
-            builder.add_write::<Messages<PluginMessage<T>>>();
+            builder.data::<&mut Messages<PluginMessage<T>>>();
         });
         self
     }
@@ -114,13 +121,13 @@ impl Plugin for PluginMessageRouterPlugin {
         let router = (
             ParamBuilder::resource::<Server>(),
             ParamBuilder::of::<MessageReader<NetworkMessage<messages::PluginData>>>(),
-            FilteredResourcesMutParamBuilder::new(
-                move |builder: &mut FilteredResourcesMutBuilder| {
+            QueryParamBuilder::new(move |builder| {
+                builder.optional(|builder| {
                     for add_access in &access {
                         add_access(builder);
                     }
-                },
-            ),
+                });
+            }),
         )
             .build_state(app.world_mut())
             .build_system(
@@ -128,7 +135,7 @@ impl Plugin for PluginMessageRouterPlugin {
                       mut plugin_data_events: MessageReader<
                     NetworkMessage<messages::PluginData>,
                 >,
-                      mut resources: FilteredResourcesMut| {
+                      mut resources: Query<FilteredEntityMut>| {
                     for plugin_data in plugin_data_events.read() {
                         let player_entity = plugin_data.player_entity;
 
@@ -158,7 +165,8 @@ impl Plugin for PluginMessageRouterPlugin {
                             continue;
                         };
 
-                        if !(message.send)(&mut resources, player_entity, &plugin_data.message) {
+                        let resource = resources.get_mut(message.resource).unwrap();
+                        if !(message.send)(resource, player_entity, &plugin_data.message) {
                             let destination = match message.tag {
                                 Some(tag) => format!("{}/{}", message.plugin, tag),
                                 None => message.plugin.to_owned(),

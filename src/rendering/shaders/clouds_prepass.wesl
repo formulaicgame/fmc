@@ -1,9 +1,9 @@
-#import bevy_pbr::{
+import bevy_pbr::render::{
     mesh_functions,
     mesh_view_bindings::view,
-    view_transformations::position_world_to_clip
-}
-#import bevy_render::maths::E;
+    view_transformations::position_world_to_clip,
+};
+import bevy_render::maths::E;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,

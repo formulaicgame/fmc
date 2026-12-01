@@ -2,7 +2,10 @@ use bevy::{
     camera::visibility::RenderLayers,
     input::mouse::AccumulatedMouseMotion,
     prelude::*,
-    render::extract_component::{ExtractComponent, ExtractComponentPlugin},
+    render::{
+        RenderApp,
+        extract_component::{ExtractComponent, ExtractComponentPlugin},
+    },
     window::{CursorGrabMode, CursorOptions, PrimaryWindow},
     world_serialization::WorldInstanceReady,
 };
@@ -38,6 +41,7 @@ impl Plugin for CameraPlugin {
 }
 
 #[derive(Component, ExtractComponent, Clone, Copy)]
+#[extract_app(RenderApp)]
 pub struct MainCamera;
 
 #[derive(Component)]

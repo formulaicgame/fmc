@@ -612,9 +612,7 @@ fn build_custom_model(
 
     (
         Model::Custom {
-            aabb: mesh
-                .compute_aabb()
-                .expect("mesh to have ATTRIBUTE_POSITION"),
+            aabb: mesh.get_aabb().expect("mesh to have ATTRIBUTE_POSITION"),
         },
         Mesh3d(meshes.add(mesh)),
         MeshMaterial3d(materials.add(material)),

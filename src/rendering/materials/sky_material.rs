@@ -6,7 +6,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-const SKY_SHADER: &str = "embedded://fmc/rendering/shaders/sky.wgsl";
+const SKY_SHADER: &str = "embedded://fmc/rendering/shaders/sky.wesl";
 
 pub struct SkyMaterialPlugin;
 impl Plugin for SkyMaterialPlugin {

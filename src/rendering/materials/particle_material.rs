@@ -3,7 +3,7 @@ use bevy::{
     shader::ShaderRef,
 };
 
-const PARTICLE_SHADER: &str = "embedded://fmc/rendering/shaders/particles.wgsl";
+const PARTICLE_SHADER: &str = "embedded://fmc/rendering/shaders/particles.wesl";
 
 pub struct ParticleMaterialPlugin;
 impl Plugin for ParticleMaterialPlugin {

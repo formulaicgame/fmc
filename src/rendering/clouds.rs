@@ -2,7 +2,7 @@ use bevy::{
     asset::{RenderAssetUsages, UntypedAssetId, load_internal_asset, uuid_handle},
     camera::{MainPassResolutionOverride, Viewport},
     core_pipeline::{
-        Core3d, Core3dSystems, FullscreenShader,
+        Core3d, FullscreenShader,
         core_3d::{CORE_3D_DEPTH_FORMAT, main_opaque_pass_3d, main_transparent_pass_3d},
         oit::{
             OitBuffers, OrderIndependentTransparencySettings,
@@ -10,7 +10,6 @@ use bevy::{
         },
     },
     ecs::system::{SystemParamItem, lifetimeless::SRes},
-    math::primitives::Cuboid,
     mesh::MeshVertexBufferLayoutRef,
     pbr::{
         DrawMesh, FogMeta, GpuFog, GpuLights, LightMeta, MeshInputUniform, MeshPipeline,
@@ -25,7 +24,7 @@ use bevy::{
         batching::{
             GetBatchData, GetFullBatchData,
             gpu_preprocessing::{
-                GpuPreprocessingMode, GpuPreprocessingSupport, IndirectParametersCpuMetadata,
+                GpuPreprocessingMode, GpuPreprocessingSupport, IndirectParametersMetadata,
                 UntypedPhaseIndirectParametersBuffers,
             },
         },
@@ -43,14 +42,13 @@ use bevy::{
         },
         render_resource::*,
         renderer::{RenderContext, RenderDevice, ViewQuery},
-        sync_world::MainEntity,
+        sync_world::{MainEntity, MainEntityHashSet},
         texture::{CachedTexture, TextureCache},
         view::{
             ExtractedView, NoIndirectDrawing, RenderVisibleEntities, RetainedViewEntity,
-            ViewDepthTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms,
+            ViewDepthStencilTexture, ViewTarget, ViewUniform, ViewUniformOffset, ViewUniforms,
         },
     },
-    tasks::Task,
 };
 use nonmax::NonMaxU32;
 use std::ops::Range;
@@ -79,7 +77,6 @@ impl Plugin for CloudPlugin {
 #[derive(Component, Default)]
 struct Clouds {
     origin_shift: IVec3,
-    task: Option<Task<Vec<Transform>>>,
 }
 
 impl Clouds {
@@ -157,7 +154,7 @@ impl Clouds {
     }
 }
 
-fn setup(mut commands: Commands, origin: Res<Origin>, mut meshes: ResMut<Assets<Mesh>>) {
+fn setup(mut commands: Commands) {
     commands.spawn((
         Clouds::default(),
         Transform::default(),
@@ -193,8 +190,7 @@ fn move_clouds(
         let mesh_handle = Mesh3d(meshes.add(mesh));
 
         ecs.with_children(|parent| {
-            for mut transform in
-                Clouds::generate(32.0 * 16.0, origin.as_ivec3() - clouds.origin_shift)
+            for transform in Clouds::generate(32.0 * 16.0, origin.as_ivec3() - clouds.origin_shift)
             {
                 parent.spawn((
                     mesh_handle.clone(),
@@ -208,6 +204,7 @@ fn move_clouds(
 }
 
 #[derive(Component, ExtractComponent, Clone, Copy, Default)]
+#[extract_app(RenderApp)]
 struct Cloud;
 
 pub struct CloudPhasePlugin;
@@ -250,11 +247,11 @@ impl Plugin for CloudPhasePlugin {
         load_internal_asset!(
             app,
             CLOUD_PREPASS_SHADER,
-            "shaders/clouds_prepass.wgsl",
-            Shader::from_wgsl
+            "shaders/clouds_prepass.wesl",
+            Shader::from_wesl
         );
 
-        load_internal_asset!(app, CLOUD_SHADER, "shaders/clouds.wgsl", Shader::from_wgsl);
+        load_internal_asset!(app, CLOUD_SHADER, "shaders/clouds.wesl", Shader::from_wesl);
     }
 }
 
@@ -308,6 +305,7 @@ impl SpecializedMeshPipeline for CloudPipeline {
                 shader_defs: vec![],
                 entry_point: Some("vertex".into()),
                 buffers: vec![vertex_buffer_layout],
+                ..default()
             },
             fragment: Some(FragmentState {
                 shader: CLOUD_PREPASS_SHADER.clone(),
@@ -342,6 +340,7 @@ impl SpecializedMeshPipeline for CloudPipeline {
                         write_mask: ColorWrites::ALL,
                     }),
                 ],
+                ..default()
             }),
             primitive: PrimitiveState {
                 topology: key.primitive_topology(),
@@ -384,8 +383,6 @@ struct Cloud3d {
     /// Objects in a single batch set can potentially be multi-drawn together,
     /// if it's enabled and the current platform supports it.
     pub batch_set_key: Cloud3dBatchSetKey,
-    /// The key, which determines which can be batched.
-    pub bin_key: Cloud3dBinKey,
     /// An entity from which data will be fetched, including the mesh if
     /// applicable.
     pub representative_entity: (Entity, MainEntity),
@@ -469,14 +466,13 @@ impl BinnedPhaseItem for Cloud3d {
     #[inline]
     fn new(
         batch_set_key: Self::BatchSetKey,
-        bin_key: Self::BinKey,
+        _bin_key: Self::BinKey,
         representative_entity: (Entity, MainEntity),
         batch_range: Range<u32>,
         extra_index: PhaseItemExtraIndex,
     ) -> Self {
         Cloud3d {
             batch_set_key,
-            bin_key,
             representative_entity,
             batch_range,
             extra_index,
@@ -523,6 +519,9 @@ impl GetBatchData for CloudPipeline {
             None => 0,
         };
         let mesh_slabs = mesh_allocator.mesh_slabs(&mesh_asset_id)?;
+        let metadata_index = mesh_allocator
+            .mesh_metadata_slice(&mesh_asset_id)
+            .map(|mesh_metadata_slice| mesh_metadata_slice.range.start);
 
         Some((
             MeshUniform::new(
@@ -533,6 +532,7 @@ impl GetBatchData for CloudPipeline {
                 None,
                 None,
                 None,
+                metadata_index,
             ),
             mesh_instance
                 .should_batch()
@@ -586,6 +586,9 @@ impl GetFullBatchData for CloudPipeline {
             Some(mesh_vertex_slice) => mesh_vertex_slice.range.start,
             None => 0,
         };
+        let metadata_index = mesh_allocator
+            .mesh_metadata_slice(&mesh_asset_id)
+            .map(|mesh_metadata_slice| mesh_metadata_slice.range.start);
 
         Some(MeshUniform::new(
             &mesh_instance.transforms,
@@ -595,6 +598,7 @@ impl GetFullBatchData for CloudPipeline {
             None,
             None,
             None,
+            metadata_index,
         ))
     }
 
@@ -608,12 +612,13 @@ impl GetFullBatchData for CloudPipeline {
         // Note that `IndirectParameters` covers both of these structures, even
         // though they actually have distinct layouts. See the comment above that
         // type for more information.
-        let indirect_parameters = IndirectParametersCpuMetadata {
+        let indirect_parameters = IndirectParametersMetadata {
             base_output_index,
             batch_set_index: match batch_set_index {
                 None => !0,
                 Some(batch_set_index) => u32::from(batch_set_index),
             },
+            ..default()
         };
 
         if indexed {
@@ -700,6 +705,7 @@ fn queue_custom_meshes(
     mut custom_render_phases: ResMut<ViewBinnedRenderPhases<Cloud3d>>,
     mut views: Query<(&ExtractedView, &RenderVisibleEntities)>,
     has_marker: Query<(), With<Cloud>>,
+    mut mesh_instances_queued_this_iteration_scratch_space: Local<MainEntityHashSet>,
 ) {
     for (view, visible_entities) in &mut views {
         let Some(custom_phase) = custom_render_phases.get_mut(&view.retained_view_entity) else {
@@ -728,6 +734,7 @@ fn queue_custom_meshes(
             view.retained_view_entity,
             visible_mesh_entities,
             &view_pending_queues.prev_frame,
+            &mut mesh_instances_queued_this_iteration_scratch_space,
         ) {
             // We only want meshes with the marker component to be queued to our phase.
             if has_marker.get(*render_entity).is_err() {
@@ -805,7 +812,7 @@ fn cloud_render_pass(
         &MainCamera,
         &ExtractedCamera,
         &ExtractedView,
-        &ViewDepthTexture,
+        &ViewDepthStencilTexture,
         &CloudTextures,
         Option<&MainPassResolutionOverride>,
     )>,
@@ -1057,6 +1064,7 @@ impl FromWorld for PostProcessPipeline {
                             blend: None,
                             write_mask: ColorWrites::ALL,
                         })],
+                        ..default()
                     }),
                     primitive: PrimitiveState::default(),
                     depth_stencil: None,
@@ -1082,9 +1090,9 @@ fn prepare_cloud_texture(
     mut commands: Commands,
     mut texture_cache: ResMut<TextureCache>,
     render_device: Res<RenderDevice>,
-    views: Query<(Entity, &ExtractedCamera, &ExtractedView), With<MainCamera>>,
+    views: Query<(Entity, &ExtractedCamera), With<MainCamera>>,
 ) {
-    for (entity, camera, view) in &views {
+    for (entity, camera) in &views {
         let Some(physical_target_size) = camera.physical_target_size else {
             continue;
         };

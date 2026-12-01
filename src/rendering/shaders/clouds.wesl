@@ -1,15 +1,15 @@
-#import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput
+import bevy_core_pipeline::fullscreen_vertex_shader::FullscreenVertexOutput;
 
-#import bevy_pbr::mesh_view_bindings::view;
-#import bevy_pbr::mesh_view_types::{OrderIndependentTransparencySettings, OitFragmentNode, Fog}
+import bevy_pbr::render::mesh_view_bindings::view;
+import bevy_pbr::render::mesh_view_types::{OrderIndependentTransparencySettings, OitFragmentNode, Fog};
 
-#import fmc::lighting::{brightness, VOID_COLOR}
-#import bevy_core_pipeline::tonemapping::screen_space_dither
-#import bevy_render::maths::powsafe
+import fmc::rendering::shaders::lighting::{brightness, VOID_COLOR};
+import bevy_core_pipeline::tonemapping::screen_space_dither;
+import bevy_render::maths::powsafe;
 
-#ifdef OIT_ENABLED
 // TODO: This is a copy of bevy_core_pipeline::oit::oit_draw because it doesn't like
 // that the oit bindings are redefined.
+@if(OIT_ENABLED)
 fn oit_draw(position: vec4f, color: vec4f) {
     // Don't add fully transparent fragments to the list
     // because we don't want to have to sort them in the resolve pass
@@ -30,11 +30,10 @@ fn oit_draw(position: vec4f, color: vec4f) {
     // (buffers are zero-initialized). An empty head underflows to the 0xFFFFFFFF
     // list-end sentinel the resolve pass looks for.
     node.next = atomicExchange(&oit_heads[screen_index], new_node_index + 1u) - 1u;
-    node.color = bevy_pbr::rgb9e5::vec3_to_rgb9e5_(color.rgb);
+    node.color = bevy_pbr::render::rgb9e5::vec3_to_rgb9e5_(color.rgb);
     node.depth_alpha = pack_24bit_depth_8bit_alpha(position.z, color.a);
     oit_nodes[new_node_index] = node;
 }
-#endif // OIT_ENABLED
 
 // Depth is in the high bits so that packed values sort by depth
 fn pack_24bit_depth_8bit_alpha(depth: f32, alpha: f32) -> u32 {
@@ -54,13 +53,13 @@ fn unpack_24bit_depth_8bit_alpha(packed: u32) -> vec2<f32> {
 @group(0) @binding(4) var cloud_depth_texture: texture_2d<f32>;
 @group(0) @binding(5) var screen_texture: texture_2d<f32>;
 @group(0) @binding(6) var texture_sampler: sampler;
-#ifdef OIT_ENABLED
+@if(OIT_ENABLED) {
 @group(0) @binding(7) var<uniform> oit_settings: OrderIndependentTransparencySettings;
 @group(0) @binding(8) var<uniform> oit_nodes_capacity: u32;
 @group(0) @binding(9) var<storage, read_write> oit_nodes: array<OitFragmentNode>;
 @group(0) @binding(10) var<storage, read_write> oit_heads: array<atomic<u32>>;
 @group(0) @binding(11) var<storage, read_write> oit_atomic_counter: atomic<u32>;
-#endif
+}
 
 @fragment
 fn fragment(
@@ -81,13 +80,13 @@ fn fragment(
     color = powsafe(color, 1.0 / 2.2);
     color += screen_space_dither(position.xy);
     color = powsafe(color, 2.2);
-    let cloud_color = vec4f(color, alpha);
+    let cloud_color = vec4f(color * alpha, alpha);
 
     let p = vec4f(position.x, position.y, depth, 1.0);
-#ifdef OIT_ENABLED
-    if depth != 0.0 {
-        oit_draw(p, cloud_color);
+    @if(OIT_ENABLED) {
+        if depth != 0.0 {
+            oit_draw(p, cloud_color);
+        }
     }
-#endif // OIT_ENABLED
     return screen_color;
 }

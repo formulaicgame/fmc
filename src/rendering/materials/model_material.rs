@@ -14,7 +14,7 @@ use crate::{
     world::Origin,
 };
 
-const MODEL_SHADER: &str = "embedded://fmc/rendering/shaders/models.wgsl";
+const MODEL_SHADER: &str = "embedded://fmc/rendering/shaders/models.wesl";
 
 pub type ModelMaterial = ExtendedMaterial<StandardMaterial, ModelMaterialExtension>;
 

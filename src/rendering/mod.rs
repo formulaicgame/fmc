@@ -12,11 +12,11 @@ mod sky;
 pub struct RenderingPlugin;
 impl Plugin for RenderingPlugin {
     fn build(&self, app: &mut App) {
-        load_shader_library!(app, "shaders/lighting.wgsl");
-        embedded_asset!(app, "shaders/blocks.wgsl");
-        embedded_asset!(app, "shaders/models.wgsl");
-        embedded_asset!(app, "shaders/particles.wgsl");
-        embedded_asset!(app, "shaders/sky.wgsl");
+        load_shader_library!(app, "shaders/lighting.wesl");
+        embedded_asset!(app, "shaders/blocks.wesl");
+        embedded_asset!(app, "shaders/models.wesl");
+        embedded_asset!(app, "shaders/particles.wesl");
+        embedded_asset!(app, "shaders/sky.wesl");
 
         app.add_plugins(materials::MaterialsPlugin)
             .add_plugins(world::ChunkMeshPlugin)
