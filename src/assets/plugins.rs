@@ -12,7 +12,7 @@ use bevy::{
 };
 use fmc_protocol::{messages, plugins::PluginId};
 use wasmtime::{
-    Engine, Store,
+    Engine, Store, Trap,
     component::{HasSelf, Linker},
 };
 
@@ -92,7 +92,8 @@ pub(super) fn load_plugins(host: ResMut<WasmHost>, net: Res<NetworkClient>) {
             }
         };
 
-        let id = PluginId::new(&path.file_stem().unwrap().to_string_lossy());
+        let name = path.file_stem().unwrap().to_string_lossy().into_owned();
+        let id = PluginId::new(&name);
 
         let component = wasmtime::component::Component::from_file(&host.engine, path).unwrap();
         let plugin = wit::Plugin::instantiate(&mut host.store, &component, &host.linker).unwrap();
@@ -111,6 +112,7 @@ pub(super) fn load_plugins(host: ResMut<WasmHost>, net: Res<NetworkClient>) {
         host.plugins.insert(
             id,
             Instance {
+                name,
                 enabled: false,
                 plugin,
                 update_frequency,
@@ -149,10 +151,10 @@ fn run_plugins(
         };
 
         host.store.data_mut().current_plugin = *id;
-        plugin
+        let result = plugin
             .plugin
-            .call_handle_server_data(&mut host.store, &plugin_data.data)
-            .unwrap();
+            .call_handle_server_data(&mut host.store, &plugin_data.data);
+        plugin.check(result);
     }
 
     for interface_event in interface_cursor.read(&interface_events) {
@@ -193,7 +195,8 @@ fn run_plugins(
             timer.tick(time.delta());
 
             for _ in 0..timer.times_finished_this_tick().max(1) as usize {
-                plugin.plugin.call_update(&mut host.store).unwrap();
+                let result = plugin.plugin.call_update(&mut host.store);
+                plugin.check(result);
 
                 // On any subsequent run we clear all just_pressed/just_released so they don't
                 // get handled twice.
@@ -209,7 +212,8 @@ fn run_plugins(
             }
         } else {
             host.store.data_mut().delta_time = time.delta_secs();
-            plugin.plugin.call_update(&mut host.store).unwrap();
+            let result = plugin.plugin.call_update(&mut host.store);
+            plugin.check(result);
         }
     }
 
@@ -373,9 +377,20 @@ mod wit {
 }
 
 struct Instance {
+    name: String,
     enabled: bool,
     plugin: wit::Plugin,
     update_frequency: Option<Timer>,
+}
+
+impl Instance {
+    fn check(&self, result: wasmtime::Result<()>) {
+        if let Err(error) = result
+            && error.downcast_ref::<Trap>() != Some(&Trap::CannotEnterComponent)
+        {
+            error!("Plugin '{}' crashed: {}", self.name, error.root_cause());
+        }
+    }
 }
 
 #[derive(Resource)]
@@ -406,10 +421,8 @@ impl WasmHost {
             }
 
             self.store.data_mut().current_plugin = *id;
-            plugin
-                .plugin
-                .call_handle_ui_event(&mut self.store, event)
-                .unwrap();
+            let result = plugin.plugin.call_handle_ui_event(&mut self.store, event);
+            plugin.check(result);
         }
     }
 

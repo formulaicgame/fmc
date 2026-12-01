@@ -36,6 +36,7 @@ static mut PLUGIN: Option<Box<dyn Plugin>> = None;
 
 #[doc(hidden)]
 pub fn register_plugin(build_plugin: fn() -> Box<dyn Plugin>) {
+    std::panic::set_hook(Box::new(|info| log(&info.to_string())));
     unsafe { PLUGIN = Some(build_plugin()) }
 }
 
