@@ -11,9 +11,10 @@ use crate::{
     world::{MovesWithOrigin, Origin},
 };
 
-use self::camera::MainCamera;
-
 pub mod camera;
+
+#[derive(Component)]
+pub struct Player;
 
 /// Contains everything needed to add first-person fly camera behavior to your game
 pub struct PlayerPlugin;
@@ -35,19 +36,26 @@ impl Plugin for PlayerPlugin {
 fn setup_player(mut commands: Commands, settings: Res<Settings>) {
     commands
         .spawn((
-            camera::camera_bundle(&settings),
-            // TODO: This has to be inverted or the audio will be
-            SpatialListener {
-                left_ear_offset: Vec3::X * 0.2 / 2.0,
-                right_ear_offset: Vec3::X * 0.2 / -2.0,
-            },
+            Player,
             Transform::from_translation(Vec3::NAN),
+            Visibility::default(),
             MovesWithOrigin,
         ))
         .with_children(|parent| {
             parent
-                .spawn(camera::camera_model_bundle())
-                .observe(camera::on_camera_model_ready);
+                .spawn((
+                    camera::camera_bundle(&settings),
+                    // TODO: This has to be inverted or the audio will be
+                    SpatialListener {
+                        left_ear_offset: Vec3::X * 0.2 / 2.0,
+                        right_ear_offset: Vec3::X * 0.2 / -2.0,
+                    },
+                ))
+                .with_children(|parent| {
+                    parent
+                        .spawn(camera::camera_model_bundle())
+                        .observe(camera::on_camera_model_ready);
+                });
         });
 }
 
@@ -84,11 +92,11 @@ fn send_clicks(
 
 fn handle_position_updates_from_server(
     origin: Res<Origin>,
-    mut position_events: MessageReader<messages::CameraPosition>,
-    mut camera_query: Query<&mut Transform, With<MainCamera>>,
+    mut position_events: MessageReader<messages::PlayerPosition>,
+    mut player_query: Query<&mut Transform, With<Player>>,
 ) {
     for event in position_events.read() {
-        let mut transform = camera_query.single_mut().unwrap();
+        let mut transform = player_query.single_mut().unwrap();
         transform.translation = origin.to_local(event.position);
     }
 }
@@ -97,7 +105,7 @@ fn send_position_to_server(
     net: Res<NetworkClient>,
     origin: Res<Origin>,
     time: Res<Time>,
-    camera_transform: Query<&Transform, With<MainCamera>>,
+    player_transform: Query<&Transform, With<Player>>,
     mut last_time: Local<f32>,
     mut last_position: Local<Vec3>,
 ) {
@@ -109,14 +117,14 @@ fn send_position_to_server(
     }
     *last_time = 0.0;
 
-    let transform = camera_transform.single().unwrap();
+    let transform = player_transform.single().unwrap();
 
     if last_position.distance_squared(transform.translation) < 0.00001 {
         return;
     }
     *last_position = transform.translation;
 
-    net.send_message(messages::CameraPosition {
+    net.send_message(messages::PlayerPosition {
         position: origin.to_global(transform.translation),
     });
 }

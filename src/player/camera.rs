@@ -179,7 +179,7 @@ fn rotate_camera(
         transform.rotation =
             Quat::from_axis_angle(Vec3::Y, yaw) * Quat::from_axis_angle(Vec3::X, pitch);
 
-        net.send_message(messages::CameraRotation {
+        net.send_message(messages::PlayerRotation {
             rotation: camera_query.single().unwrap().rotation,
         })
     }
@@ -187,7 +187,7 @@ fn rotate_camera(
 
 // Forced camera rotation by the server.
 fn handle_camera_rotation_from_server(
-    mut camera_rotation_events: MessageReader<messages::CameraRotation>,
+    mut camera_rotation_events: MessageReader<messages::PlayerRotation>,
     mut camera_q: Query<&mut Transform, With<MainCamera>>,
 ) {
     for rotation_event in camera_rotation_events.read() {

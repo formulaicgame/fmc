@@ -45,8 +45,8 @@ impl Plugin for ServerPlugin {
             .add_message::<NetworkMessage<messages::LeftClick>>()
             .add_message::<NetworkMessage<messages::RightClick>>()
             .add_message::<NetworkMessage<messages::RenderDistance>>()
-            .add_message::<NetworkMessage<messages::CameraRotation>>()
-            .add_message::<NetworkMessage<messages::CameraPosition>>()
+            .add_message::<NetworkMessage<messages::PlayerRotation>>()
+            .add_message::<NetworkMessage<messages::PlayerPosition>>()
             .add_message::<NetworkMessage<messages::GuiSetting>>()
             .add_message::<NetworkMessage<messages::PluginData>>()
             .add_systems(First, read_messages.in_set(NetworkSystems))
@@ -558,8 +558,8 @@ struct MessageWriters<'w> {
     left_click: MessageWriter<'w, NetworkMessage<messages::LeftClick>>,
     right_click: MessageWriter<'w, NetworkMessage<messages::RightClick>>,
     render_distance: MessageWriter<'w, NetworkMessage<messages::RenderDistance>>,
-    camera_rotation: MessageWriter<'w, NetworkMessage<messages::CameraRotation>>,
-    camera_position: MessageWriter<'w, NetworkMessage<messages::CameraPosition>>,
+    player_rotation: MessageWriter<'w, NetworkMessage<messages::PlayerRotation>>,
+    player_position: MessageWriter<'w, NetworkMessage<messages::PlayerPosition>>,
     gui_setting: MessageWriter<'w, NetworkMessage<messages::GuiSetting>>,
     plugin_data: MessageWriter<'w, NetworkMessage<messages::PluginData>>,
 }
@@ -604,8 +604,8 @@ fn read_messages(server: ResMut<Server>, mut event_writers: MessageWriters) {
                 MessageType::LeftClick => receive!(left_click),
                 MessageType::RightClick => receive!(right_click),
                 MessageType::RenderDistance => receive!(render_distance),
-                MessageType::CameraRotation => receive!(camera_rotation),
-                MessageType::CameraPosition => receive!(camera_position),
+                MessageType::PlayerRotation => receive!(player_rotation),
+                MessageType::PlayerPosition => receive!(player_position),
                 MessageType::GuiSetting => receive!(gui_setting),
                 MessageType::PluginData => receive!(plugin_data),
                 _ => {

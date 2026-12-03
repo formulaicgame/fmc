@@ -1,4 +1,8 @@
-use crate::bevy::{math::DVec3, prelude::*};
+use crate::bevy::{
+    math::{DQuat, DVec3},
+    prelude::*,
+};
+use serde::{Deserialize, Serialize};
 
 use fmc_protocol::messages;
 
@@ -37,32 +41,26 @@ pub struct Player {
     pub username: String,
 }
 
-// TODO: The reason for the awkward wrapping is wanting to have the camera be part of the player
-// entity. Because of this it needs to be translated wherever it is used. Would be nice with a
-// system that propagates it like with normal transforms.
-//
 /// Orientation of the player's camera.
-/// The camera's translation is where the camera is relative to the player position.
-#[derive(Component, Deref, DerefMut)]
-pub struct Camera(Transform);
+/// The camera's offset is where the camera is relative to the player position.
+#[derive(Component, Serialize, Deserialize, Clone, Copy, Debug)]
+pub struct Camera {
+    pub offset: DVec3,
+    pub rotation: DQuat,
+}
 
 impl Camera {
-    pub fn new(transform: Transform) -> Self {
-        Self(transform)
-    }
-
-    /// Extract the camera's transform, prefer using Deref
-    pub fn transform(&self) -> &Transform {
-        &self.0
+    pub fn forward(&self) -> DVec3 {
+        self.rotation * DVec3::NEG_Z
     }
 }
 
 impl Default for Camera {
     fn default() -> Self {
-        Self(Transform {
-            translation: DVec3::new(0.0, 1.65, 0.0),
-            ..default()
-        })
+        Self {
+            offset: DVec3::new(0.0, 1.65, 0.0),
+            rotation: DQuat::IDENTITY,
+        }
     }
 }
 
@@ -94,16 +92,16 @@ impl DefaultPlayerBundle {
 }
 
 fn handle_player_position_updates(
-    mut player_query: Query<(&mut Transform, &Camera), With<Player>>,
-    mut position_events: MessageReader<NetworkMessage<messages::CameraPosition>>,
+    mut player_query: Query<&mut Transform, With<Player>>,
+    mut position_events: MessageReader<NetworkMessage<messages::PlayerPosition>>,
 ) {
     for position_update in position_events.read() {
         if !position_update.position.is_finite() {
             continue;
         }
 
-        let (mut transform, camera) = player_query.get_mut(position_update.player_entity).unwrap();
-        transform.translation = position_update.position - camera.translation;
+        let mut transform = player_query.get_mut(position_update.player_entity).unwrap();
+        transform.translation = position_update.position;
     }
 }
 
@@ -111,7 +109,7 @@ fn handle_player_position_updates(
 // how the player model should be positioned.
 fn handle_camera_rotation_updates(
     mut player_query: Query<&mut Camera>,
-    mut camera_rotation_events: MessageReader<NetworkMessage<messages::CameraRotation>>,
+    mut camera_rotation_events: MessageReader<NetworkMessage<messages::PlayerRotation>>,
 ) {
     for rotation_update in camera_rotation_events.read() {
         let mut camera = player_query.get_mut(rotation_update.player_entity).unwrap();
@@ -205,7 +203,7 @@ fn find_target(
         targets.clear();
 
         let camera_transform = Transform {
-            translation: transform.translation + camera.translation,
+            translation: transform.translation + camera.offset,
             rotation: camera.rotation,
             ..default()
         };

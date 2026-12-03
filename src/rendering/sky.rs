@@ -4,13 +4,11 @@ use bevy::{
     asset::RenderAssetUsages,
     mesh::{Indices, PrimitiveTopology, SphereKind},
     prelude::*,
-    transform::TransformSystems,
 };
 use fmc_protocol::messages;
 
 use crate::{
-    assets::AssetState, game_state::GameState, player::camera::MainCamera, rendering::materials,
-    utils, world::MovesWithOrigin,
+    assets::AssetState, game_state::GameState, player::Player, rendering::materials, utils,
 };
 
 use super::materials::SkyMaterial;
@@ -22,11 +20,7 @@ impl Plugin for SkyPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(OnEnter(AssetState::Loading), setup)
             .add_systems(OnEnter(GameState::Launcher), cleanup)
-            .add_systems(Update, pass_time.run_if(in_state(GameState::Playing)))
-            .add_systems(
-                PostUpdate,
-                follow_camera.before(TransformSystems::Propagate),
-            );
+            .add_systems(Update, pass_time.run_if(in_state(GameState::Playing)));
     }
 }
 
@@ -48,11 +42,13 @@ fn cleanup(mut commands: Commands, skybox: Query<Entity, With<SkyBox>>) {
 fn setup(
     mut commands: Commands,
     asset_server: Res<AssetServer>,
+    player: Single<Entity, With<Player>>,
     mut sky_materials: ResMut<Assets<materials::SkyMaterial>>,
     mut meshes: ResMut<Assets<Mesh>>,
 ) {
     commands
         .spawn((
+            ChildOf(*player),
             Mesh3d(meshes.add(Sphere::new(RADIUS).mesh().kind(SphereKind::Uv {
                 // TODO: No clue what reasonable values are
                 sectors: 50,
@@ -60,7 +56,6 @@ fn setup(
             }))),
             MeshMaterial3d(sky_materials.add(materials::SkyMaterial::skybox())),
             SkyBox,
-            MovesWithOrigin,
         ))
         .with_children(|parent| {
             // The sun and moon are moved by following the rotation of the skybox
@@ -100,13 +95,6 @@ fn setup(
         brightness: 1.0,
         affects_lightmapped_meshes: false,
     });
-}
-
-fn follow_camera(
-    camera: Single<&Transform, (With<MainCamera>, Changed<Transform>)>,
-    mut skybox: Single<&mut Transform, (With<SkyBox>, Without<MainCamera>)>,
-) {
-    skybox.translation = camera.translation;
 }
 
 fn pass_time(

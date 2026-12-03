@@ -21,7 +21,7 @@ pub use models::{
 
 /// Changes to the player.
 mod player;
-pub use player::{CameraPosition, CameraRotation, LeftClick, RenderDistance, RightClick};
+pub use player::{LeftClick, PlayerPosition, PlayerRotation, RenderDistance, RightClick};
 
 /// User interface
 mod interfaces;

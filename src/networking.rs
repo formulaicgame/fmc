@@ -42,8 +42,8 @@ impl Plugin for ClientPlugin {
             .add_message::<messages::ModelUpdateTransform>()
             .add_message::<messages::ModelColor>()
             .add_message::<messages::SpawnCustomModel>()
-            .add_message::<messages::CameraPosition>()
-            .add_message::<messages::CameraRotation>()
+            .add_message::<messages::PlayerPosition>()
+            .add_message::<messages::PlayerRotation>()
             .add_message::<messages::GuiSetting>()
             .add_message::<messages::EnableClientAudio>()
             .add_message::<messages::Sound>()
@@ -534,8 +534,8 @@ struct MessageWriters<'w> {
     model_update_transform: MessageWriter<'w, messages::ModelUpdateTransform>,
     spawn_custom_model: MessageWriter<'w, messages::SpawnCustomModel>,
     model_color: MessageWriter<'w, messages::ModelColor>,
-    camera_position: MessageWriter<'w, messages::CameraPosition>,
-    camera_rotation: MessageWriter<'w, messages::CameraRotation>,
+    player_position: MessageWriter<'w, messages::PlayerPosition>,
+    player_rotation: MessageWriter<'w, messages::PlayerRotation>,
     gui_setting: MessageWriter<'w, messages::GuiSetting>,
     enable_client_audio: MessageWriter<'w, messages::EnableClientAudio>,
     sound: MessageWriter<'w, messages::Sound>,
@@ -588,8 +588,8 @@ fn read_messages(net: ResMut<NetworkClient>, mut message_writers: MessageWriters
             ModelUpdateTransform => receive!(model_update_transform),
             SpawnCustomModel => receive!(spawn_custom_model),
             ModelColor => receive!(model_color),
-            CameraPosition => receive!(camera_position),
-            CameraRotation => receive!(camera_rotation),
+            PlayerPosition => receive!(player_position),
+            PlayerRotation => receive!(player_rotation),
             GuiSetting => receive!(gui_setting),
             EnableClientAudio => receive!(enable_client_audio),
             Sound => receive!(sound),

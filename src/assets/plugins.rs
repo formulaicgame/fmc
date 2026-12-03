@@ -22,7 +22,10 @@ use crate::{
     game_state::GameState,
     models::ModelEntities,
     networking::NetworkClient,
-    player::camera::{CameraModel, MainCamera},
+    player::{
+        Player,
+        camera::{CameraModel, MainCamera},
+    },
     settings::Settings,
     ui::{
         InputFocus, InterfaceCursor,
@@ -563,7 +566,7 @@ impl WasmHost {
             just_released: difference(&self.mouse.pressed, &input_just_released, &pressed),
             pressed,
             position,
-            scroll: wit::fmc::api::math::Vec2::from(scroll),
+            scroll: scroll.into(),
         };
     }
 }
@@ -1045,6 +1048,30 @@ impl wit::PluginImports for WasmState {
 
     fn delta_time(&mut self) -> f32 {
         self.delta_time
+    }
+
+    fn get_player_position(&mut self) -> wit::Vec3 {
+        let world = self.world();
+        let Ok(transform) = world
+            .query_filtered::<&Transform, With<Player>>()
+            .single(world)
+        else {
+            return Vec3::NAN.into();
+        };
+
+        transform.translation.into()
+    }
+
+    fn set_player_position(&mut self, position: wit::Vec3) {
+        let world = self.world();
+        let Ok(mut transform) = world
+            .query_filtered::<&mut Transform, With<Player>>()
+            .single_mut(world)
+        else {
+            return;
+        };
+
+        transform.translation = position.into();
     }
 
     fn get_keyboard(&mut self) -> wit::Keyboard {

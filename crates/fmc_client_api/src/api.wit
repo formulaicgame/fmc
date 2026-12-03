@@ -184,6 +184,9 @@ world plugin {
 
     import delta-time: func() -> f32;
 
+    import get-player-position: func() -> vec3;
+    import set-player-position: func(position: vec3);
+
     import camera;
     import ui;
 

@@ -112,7 +112,8 @@ pub use wit::{
         input::{Key, Keyboard, Mouse, MouseButton},
         ui,
     },
-    get_block, get_block_state, get_keyboard, get_model_transform, get_models, get_mouse, log,
+    get_block, get_block_state, get_keyboard, get_model_transform, get_models, get_mouse,
+    get_player_position, log, set_player_position,
 };
 
 pub fn send_server_data(data: PluginData) {
