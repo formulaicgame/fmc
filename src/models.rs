@@ -130,7 +130,8 @@ fn on_model_spawn(
     commands.entity(root_entity).try_insert(bones);
 }
 
-// TODO: Small fix from bevy's implementation, will probably be fixed in 0.16
+// Copy of bevy's AnimationTransitions. We use 'play' instead of 'start' so animations that are
+// fading out continue if swapped back to instead of restart from the beginning.
 #[derive(Component, Default, Reflect)]
 #[reflect(Component, Default)]
 pub struct AnimationTransitions {
@@ -200,7 +201,7 @@ impl AnimationTransitions {
         self.transitions
             .retain(|transition| transition.animation != new_animation);
 
-        player.start(new_animation)
+        player.play(new_animation)
     }
 
     /// Obtain the currently playing main animation.
