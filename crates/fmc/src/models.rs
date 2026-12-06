@@ -29,9 +29,6 @@ impl Plugin for ModelPlugin {
                 PostUpdate,
                 (
                     //update_model_assets,
-                    apply_movement_animations
-                        .before(send_animations)
-                        .after(TransformSystems::Propagate),
                     send_animations,
                     send_color,
                     remove_models.after(send_model_transform),
@@ -317,14 +314,6 @@ pub struct AnimationPlayer {
     // The entity of the model being animated, if None, defaults to the entity the animation player
     // is part of.
     target: Option<Entity>,
-    // Animation played when the model is moving
-    move_animation: Option<u32>,
-    playing_move_animation: bool,
-    last_position: DVec3,
-    // Animation played when the model is idle
-    idle_animation: Option<u32>,
-    // Transition time between move and idle animation
-    transition_time: f32,
     // New animations
     animation_queue: Vec<Animation>,
     // Animations that are playing
@@ -357,49 +346,6 @@ impl AnimationPlayer {
 
     pub fn set_target(&mut self, target: Entity) {
         self.target = Some(target);
-    }
-
-    pub fn set_move_animation(&mut self, animation_index: Option<u32>) {
-        if self.move_animation == animation_index {
-            return;
-        }
-
-        if let Some(prev) = self.move_animation.take() {
-            if self.playing_move_animation {
-                if let Some(new) = animation_index {
-                    let time = self.transition_time;
-                    self.play(new).repeat().transition(prev, time);
-                } else {
-                    self.stop(prev);
-                }
-            }
-        }
-
-        self.move_animation = animation_index;
-    }
-
-    pub fn set_idle_animation(&mut self, animation_index: Option<u32>) {
-        if self.idle_animation == animation_index {
-            return;
-        }
-
-        if let Some(prev) = self.idle_animation.take() {
-            if !self.playing_move_animation {
-                if let Some(new) = animation_index {
-                    let time = self.transition_time;
-                    self.play(new).repeat().transition(prev, time);
-                } else {
-                    self.stop(prev);
-                }
-            }
-        }
-
-        self.idle_animation = animation_index;
-    }
-
-    /// Set the transition time between the move and the idle animation
-    pub fn set_transition_time(&mut self, duration: f32) {
-        self.transition_time = duration;
     }
 }
 
@@ -514,61 +460,6 @@ fn send_model_transform(
                 scale: transform.scale.as_vec3(),
             },
         );
-    }
-}
-
-fn apply_movement_animations(
-    time: Res<Time>,
-    mut models: Query<(&mut AnimationPlayer, Ref<Transform>)>,
-) {
-    for (mut animation_player, transform) in models.iter_mut() {
-        if animation_player.last_position == DVec3::ZERO {
-            // When the model is first spawned play the idle animation
-            if let Some(idle_animation) = animation_player.idle_animation {
-                animation_player.play(idle_animation).repeat();
-            }
-
-            animation_player.last_position = transform.translation;
-        } else if let Some(move_animation) = animation_player.move_animation
-            && transform.is_changed()
-            // TODO: Even though it doesn't move the translation still changes when the model is
-            // rotated! Probably some inaccuracy from converting fram a matrix representation.
-            && transform.translation != animation_player.last_position
-        {
-            let speed = transform
-                .translation
-                .xz()
-                .distance_squared(animation_player.last_position.xz())
-                / time.delta_secs_f64();
-
-            if !animation_player.playing_move_animation && speed > 0.002 {
-                animation_player.playing_move_animation = true;
-
-                if let Some(idle_animation) = animation_player.idle_animation {
-                    let transition_time = animation_player.transition_time;
-                    animation_player
-                        .play(move_animation)
-                        .repeat()
-                        .transition(idle_animation, transition_time);
-                } else {
-                    animation_player.play(move_animation).repeat();
-                }
-            } else if animation_player.playing_move_animation && speed < 0.002 {
-                animation_player.playing_move_animation = false;
-
-                if let Some(idle_animation) = animation_player.idle_animation {
-                    let transition_time = animation_player.transition_time;
-                    animation_player
-                        .play(idle_animation)
-                        .repeat()
-                        .transition(move_animation, transition_time);
-                } else {
-                    animation_player.stop(move_animation);
-                }
-            }
-
-            animation_player.last_position = transform.translation;
-        }
     }
 }
 
