@@ -1,4 +1,4 @@
-![image](https://github.com/user-attachments/assets/a70f8ff8-5514-4f6b-b178-871700932123)
+![image](https://github.com/user-attachments/assets/54bbbd89-d591-4edd-8134-cf9f4aa3fed4)
 
 ## Installation 
 
@@ -12,7 +12,7 @@ and connect through multiplayer. @ me if it doesn't work, thanks.
 
 ### macOS
 
-Install, then do this to bypass Gatekeeper:  
+Install, then to bypass Gatekeeper:  
 ```
 open the app(blocked) > System Settings > Privacy & Security > scroll to bottom > open anyway
 ```
