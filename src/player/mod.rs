@@ -108,6 +108,7 @@ fn send_position_to_server(
     player_transform: Query<&Transform, With<Player>>,
     mut last_time: Local<f32>,
     mut last_position: Local<Vec3>,
+    mut was_moving: Local<bool>,
 ) {
     *last_time += time.delta_secs();
     if *last_time < 1.0 / 24.0 {
@@ -119,8 +120,13 @@ fn send_position_to_server(
 
     let transform = player_transform.single().unwrap();
 
-    if last_position.distance_squared(transform.translation) < 0.00001 {
-        return;
+    if *last_position == transform.translation {
+        if !*was_moving {
+            return;
+        }
+        *was_moving = false;
+    } else {
+        *was_moving = true;
     }
     *last_position = transform.translation;
 
