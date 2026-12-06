@@ -13,7 +13,7 @@ pub mod shapes;
 
 use self::shapes::{Aabb, AabbJson};
 
-pub const GRAVITY: DVec3 = DVec3::new(0.0, -28.0, 0.0);
+pub const GRAVITY: DVec3 = DVec3::new(0.0, -32.0, 0.0);
 
 pub struct PhysicsPlugin;
 impl Plugin for PhysicsPlugin {
@@ -21,12 +21,7 @@ impl Plugin for PhysicsPlugin {
         app.insert_resource(Time::<Fixed>::from_seconds(1.0 / 60.0))
             .insert_resource(ObjectMap::default())
             .add_systems(Update, (update_object_map, trigger_update_on_block_change))
-            .add_systems(
-                FixedUpdate,
-                (buoyancy, apply_acceleration, simulate_physics)
-                    .chain()
-                    .in_set(PhysicsSystems),
-            );
+            .add_systems(FixedUpdate, simulate_physics.in_set(PhysicsSystems));
     }
 }
 
@@ -175,12 +170,12 @@ pub struct Physics {
     /// Marks which wall faces the entity is up against. -1.0 for negative direction, 0.0 for none,
     /// 1.0 for positive direction.
     pub grounded: DVec3,
-    /// Set this if the entity should be buoyant
-    pub buoyancy: Option<Buoyancy>,
     /// Can other objects collide with this object
     pub collidable: bool,
-    /// The friction other objects experience when colliding with this object.
-    pub friction: Friction,
+    pub friction: DVec3,
+    pub drag: f64,
+    pub buoyancy: f64,
+    pub density: f64,
     /// The mass of the object, the higher it is, the more velocity it retains
     pub mass: f64,
 }
@@ -190,11 +185,14 @@ impl Default for Physics {
         Self {
             enabled: true,
             acceleration: DVec3::default(),
-            velocity: DVec3::default(),
+            // Wakes it up so the first tick fills in grounded/friction/drag
+            velocity: DVec3::splat(f64::EPSILON),
             grounded: DVec3::default(),
-            buoyancy: None,
             collidable: true,
-            friction: Friction::Drag(DVec3::ZERO),
+            friction: DVec3::ZERO,
+            drag: 0.0,
+            buoyancy: 0.0,
+            density: f64::INFINITY,
             mass: 1.0,
         }
     }
@@ -203,6 +201,84 @@ impl Default for Physics {
 impl Physics {
     pub fn is_grounded(&self) -> bool {
         self.grounded.y == -1.0
+    }
+
+    pub fn accelerate(&mut self, direction: DVec3, speed: f64) {
+        self.acceleration += direction * speed * (self.friction.y + self.drag);
+    }
+
+    // TODO: Alternate way to do it so it can use a quadratic equation for drag?
+    //
+    // Friction and drag both slow the velocity by losing (decay * v) every second, where the
+    // decay is a rate per second.
+    //
+    // Friction: The decay term is e^(-k * dt) where k is the surface friction constant of a block.
+    // Drag: Drag is a quadratic decrease defined as c * v^2. We define the decay term as c * |v|
+    // so you lose (c * |v|) * v = c * v^2 per second. c is the drag coefficient of a non-solid
+    // block.
+    //
+    // To avoid divergence because of the tick rate, the two decays are added together and
+    // applied through one formula.
+    // Both are applied as v / (1 + decay * dt), this takes some effort to arrive at.
+    // Over one tick the speed shrinks from v to v_new, and we lose decay * (some speed in between) * dt.
+    // Using the speed at the end of the tick gives:
+    //
+    //     v_new = v_old - decay * v_new * dt - the drag decay fits in here
+    //     v_new * (1 + decay * dt) = v
+    //     v_new = v_old / (1 + decay * dt) - the friction here
+    //
+    // For friction:
+    // e^x = 1 + x + x^2/2 + ... ~= 1 + x, so e^(-k * dt) ~= 1 / (1 + k * dt).
+    // For Drag:
+    // It's just thed ecay(c * |v|) multiplied by v gives the c * v².
+    //
+    // If we use the old speed instead (v - decay * v * dt) it takes off too much, and with a high
+    // decay it overshoots past zero and reverses the velocity. Using the new speed takes off
+    // a little too little, but can never do that. It also makes the speed pushed by
+    // Physics::accelerate settle at exactly the speed it asked for.
+    //
+    // let friction = physics.friction;
+    // let decay = DVec3::splat(physics.drag * physics.velocity.length())
+    //     + DVec3::new(
+    //         friction.y.max(friction.z),
+    //         friction.x.max(friction.z),
+    //         friction.x.max(friction.y),
+    //     );
+    // physics.velocity /= 1.0 + decay * time.delta_secs_f64();
+
+    fn apply_friction(&mut self, acceleration: DVec3, delta_time: f64) {
+        let friction = self.friction;
+        let decay = DVec3::splat(self.drag)
+            + DVec3::new(
+                friction.y.max(friction.z),
+                friction.x.max(friction.z),
+                friction.x.max(friction.y),
+            );
+        let factor = (-decay * delta_time).exp();
+        self.velocity = self.velocity * factor
+            + DVec3::select(
+                decay.cmpeq(DVec3::ZERO),
+                acceleration * delta_time,
+                acceleration * (1.0 - factor) / decay,
+            );
+
+        // Slowing down by a fraction never reaches zero. Once sliding slower than 0.25 m/s,
+        // also take off a fixed amount so things actually come to a rest.
+        for axis in 0..3 {
+            if friction[axis] == 0.0 {
+                continue;
+            }
+
+            let mut tangent = self.velocity;
+            tangent[axis] = 0.0;
+            let speed = tangent.length();
+            if speed == 0.0 || speed > 0.25 {
+                continue;
+            }
+
+            let new_speed = (speed - friction[axis] * 0.25 * delta_time).max(0.0);
+            self.velocity -= tangent * (1.0 - new_speed / speed);
+        }
     }
 
     pub fn is_against_wall(&self) -> bool {
@@ -218,39 +294,73 @@ impl Physics {
     }
 }
 
-/// Makes entities float
-pub struct Buoyancy {
-    /// Floats if this is lower than the block's Y-direction drag
-    pub density: f64,
-    /// Where on the entity's collider the waterline should sit.
-    pub waterline: f64,
+#[derive(Debug, Deserialize, Clone)]
+#[serde(from = "FrictionJson")]
+pub enum Friction {
+    /// The json config takes a time in seconds. How long it takes something sliding on the face
+    /// to lose ~95% of its speed. Surface friction is applied as v - v * e^(-surface * t). Where t is time.
+    /// Losing 95% means 5% is left:
+    ///
+    ///     e^(-surface * t) = 0.05
+    ///     surface * t = ln(20) ~= 3
+    ///     surface = 3 / t
+    Surface {
+        front: Option<f64>,
+        back: Option<f64>,
+        right: Option<f64>,
+        left: Option<f64>,
+        top: Option<f64>,
+        bottom: Option<f64>,
+    },
+    /// The json config takes a terminal velocity in m/s. At terminal velocity the drag * v
+    /// cancels out gravity g, so:
+    ///
+    ///     drag * v = g
+    ///     drag = g / v
+    Drag(f64),
 }
 
-impl Default for Buoyancy {
-    fn default() -> Self {
-        Self {
-            density: f64::MAX,
-            waterline: 0.0,
+#[derive(Deserialize)]
+#[serde(untagged)]
+enum FrictionJson {
+    Surface {
+        front: Option<f64>,
+        back: Option<f64>,
+        right: Option<f64>,
+        left: Option<f64>,
+        top: Option<f64>,
+        bottom: Option<f64>,
+    },
+    Drag(f64),
+}
+
+impl From<FrictionJson> for Friction {
+    fn from(json: FrictionJson) -> Self {
+        let rate = |stop_time: Option<f64>| stop_time.map(|stop_time| 3.0 / stop_time);
+
+        match json {
+            FrictionJson::Surface {
+                front,
+                back,
+                right,
+                left,
+                top,
+                bottom,
+            } => Friction::Surface {
+                front: rate(front),
+                back: rate(back),
+                right: rate(right),
+                left: rate(left),
+                top: rate(top),
+                bottom: rate(bottom),
+            },
+            FrictionJson::Drag(terminal_velocity) => Friction::Drag(-GRAVITY.y / terminal_velocity),
         }
     }
 }
 
-#[derive(Debug, Serialize, Deserialize, Clone)]
-#[serde(untagged)]
-pub enum Friction {
-    Surface {
-        front: f64,
-        back: f64,
-        right: f64,
-        left: f64,
-        top: f64,
-        bottom: f64,
-    },
-    Drag(DVec3),
-}
-
 impl Friction {
-    pub fn surface_friction(&self, face: BlockFace) -> DVec3 {
+    pub fn surface(&self, face: BlockFace) -> Option<f64> {
         match &self {
             Friction::Surface {
                 front,
@@ -260,18 +370,18 @@ impl Friction {
                 top,
                 bottom,
             } => match face {
-                BlockFace::Front => DVec3::splat(*front),
-                BlockFace::Back => DVec3::splat(*back),
-                BlockFace::Right => DVec3::splat(*right),
-                BlockFace::Left => DVec3::splat(*left),
-                BlockFace::Top => DVec3::splat(*top),
-                BlockFace::Bottom => DVec3::splat(*bottom),
+                BlockFace::Front => *front,
+                BlockFace::Back => *back,
+                BlockFace::Right => *right,
+                BlockFace::Left => *left,
+                BlockFace::Top => *top,
+                BlockFace::Bottom => *bottom,
             },
-            Friction::Drag(_) => DVec3::ZERO,
+            Friction::Drag(_) => None,
         }
     }
 
-    pub fn drag(&self) -> Option<DVec3> {
+    pub fn drag(&self) -> Option<f64> {
         match self {
             Friction::Surface { .. } => None,
             Friction::Drag(drag) => Some(*drag),
@@ -334,9 +444,20 @@ fn simulate_physics(
     mut entities: Query<(&mut Transform, &mut Physics, &Collider)>,
 ) {
     for (mut transform, mut physics, entity_collider) in entities.iter_mut() {
-        if !physics.enabled || physics.velocity == DVec3::ZERO {
+        if !physics.enabled
+            || (physics.velocity == DVec3::ZERO && physics.acceleration == DVec3::ZERO)
+        {
+            // Stationary objects are skipped until some external force is applied to them or a
+            // block around them changes. Physics calculations are expensive.
             continue;
         }
+
+        // The velocity is updated before moving so the velocity we move with is the one that has
+        // settled. Friction and drag are from the blocks we're standing on and inside of, collected
+        // during the previous move.
+        let acceleration = physics.acceleration + GRAVITY * (1.0 - physics.buoyancy);
+        physics.acceleration = DVec3::ZERO;
+        physics.apply_friction(acceleration, time.delta_secs_f64());
 
         if physics.velocity.x != 0.0 {
             physics.grounded.x = 0.0;
@@ -348,14 +469,20 @@ fn simulate_physics(
             physics.grounded.z = 0.0;
         }
 
+        physics.friction = DVec3::ZERO;
+        physics.drag = 0.0;
+        physics.buoyancy = 0.0;
+
         let blocks = Blocks::get();
 
         let delta_time = DVec3::splat(time.delta_secs_f64());
         let mut new_position = transform.translation + physics.velocity * delta_time;
-        let mut friction = DVec3::ZERO;
         let mut move_back = DVec3::ZERO;
         let mut force = DVec3::ZERO;
         let mut force_count = 0;
+
+        let half_extents = entity_collider.as_aabb().half_extents;
+        let volume = 8.0 * half_extents.element_product();
 
         for velocity in [
             DVec3::new(0.0, physics.velocity.y, 0.0),
@@ -363,6 +490,7 @@ fn simulate_physics(
         ] {
             let pos_after_move =
                 transform.with_translation(transform.translation + velocity * delta_time);
+            let mut displaced_mass = 0.0;
 
             for block_position in entity_collider.iter_block_positions(&pos_after_move) {
                 let block_id = match world_map.get_block(block_position) {
@@ -395,7 +523,19 @@ fn simulate_physics(
                 };
 
                 if let Some(drag) = block_config.drag() {
-                    friction = friction.max(drag);
+                    physics.drag = physics.drag.max(drag);
+                    // `overlap` is how far we'd have to move on each axis to get out of the
+                    // block, not how much of the block we're in. If we're thinner than the block
+                    // and inside it, getting out takes further than our own width. Capping each
+                    // axis by our size and the block's size gives the size of the region we share
+                    // with the block.
+                    let overlap = overlap
+                        .abs()
+                        .min(2.0 * half_extents)
+                        .min(2.0 * block_config.collider.as_aabb().half_extents);
+                    // The shared region is the volume of liquid we're pushing aside. Times the
+                    // liquid's density, it's the mass of that liquid.
+                    displaced_mass += block_config.density * overlap.element_product();
                     force += rotation * block_config.force;
                     force_count += 1;
                     continue;
@@ -404,13 +544,22 @@ fn simulate_physics(
                 resolve_conflict(
                     &mut physics,
                     &mut move_back,
-                    &mut friction,
                     &block_config.friction,
                     &velocity,
                     &overlap,
                     &delta_time,
                 );
             }
+
+            // Buoyancy pushes up with the weight of the liquid we push aside. Dividing it by our own
+            // mass (density * volume) gives the fraction of gravity it cancels. At 1 we float,
+            // which happens once the liquid we push aside weighs as much as we do. Denser
+            // objects, or ones only partly under the surface, get less.
+            //
+            // The two passes check slightly different positions, so we keep the larger.
+            physics.buoyancy = physics
+                .buoyancy
+                .max(displaced_mass / (physics.density * volume));
         }
 
         new_position += move_back;
@@ -424,24 +573,14 @@ fn simulate_physics(
 
         if force_count > 0 {
             let acceleration = force / force_count as f64 / physics.mass;
-            physics.velocity += acceleration * time.delta_secs_f64();
+            physics.acceleration += acceleration;
         }
-
-        physics.velocity =
-            physics.velocity * (-friction / physics.mass * time.delta_secs_f64()).exp();
-        // Clamp the physics.velocity when it is close to 0
-        physics.velocity = DVec3::select(
-            physics.velocity.abs().cmplt(DVec3::splat(0.01)),
-            DVec3::ZERO,
-            physics.velocity,
-        );
     }
 }
 
 fn resolve_conflict(
     physics: &mut Physics,
     move_back: &mut DVec3,
-    friction: &mut DVec3,
     collider_friction: &Friction,
     velocity: &DVec3,
     overlap: &DVec3,
@@ -460,15 +599,27 @@ fn resolve_conflict(
         physics.velocity.y = 0.0;
 
         if velocity.y.is_sign_positive() {
-            *friction = friction.max(collider_friction.surface_friction(BlockFace::Bottom));
+            physics.friction.y = physics
+                .friction
+                .y
+                .max(collider_friction.surface(BlockFace::Bottom).unwrap_or(0.0));
         } else {
-            *friction = friction.max(collider_friction.surface_friction(BlockFace::Top));
+            physics.friction.y = physics
+                .friction
+                .y
+                .max(collider_friction.surface(BlockFace::Top).unwrap_or(0.0));
         }
     } else if resolution_axis == backwards_time.y {
         if physics.velocity.y.is_sign_positive() {
-            *friction = friction.max(collider_friction.surface_friction(BlockFace::Bottom));
+            physics.friction.y = physics
+                .friction
+                .y
+                .max(collider_friction.surface(BlockFace::Bottom).unwrap_or(0.0));
         } else {
-            *friction = friction.max(collider_friction.surface_friction(BlockFace::Top));
+            physics.friction.y = physics
+                .friction
+                .y
+                .max(collider_friction.surface(BlockFace::Top).unwrap_or(0.0));
         }
 
         move_back.y = overlap.y + overlap.y / 100.0;
@@ -476,9 +627,15 @@ fn resolve_conflict(
         physics.velocity.y = 0.0;
     } else if resolution_axis == backwards_time.x {
         if physics.velocity.x.is_sign_positive() {
-            *friction = friction.max(collider_friction.surface_friction(BlockFace::Left));
+            physics.friction.x = physics
+                .friction
+                .x
+                .max(collider_friction.surface(BlockFace::Left).unwrap_or(0.0));
         } else {
-            *friction = friction.max(collider_friction.surface_friction(BlockFace::Right));
+            physics.friction.x = physics
+                .friction
+                .x
+                .max(collider_friction.surface(BlockFace::Right).unwrap_or(0.0));
         }
 
         move_back.x = overlap.x + overlap.x / 100.0;
@@ -486,9 +643,15 @@ fn resolve_conflict(
         physics.velocity.x = 0.0;
     } else if resolution_axis == backwards_time.z {
         if physics.velocity.z.is_sign_positive() {
-            *friction = friction.max(collider_friction.surface_friction(BlockFace::Back));
+            physics.friction.z = physics
+                .friction
+                .z
+                .max(collider_friction.surface(BlockFace::Back).unwrap_or(0.0));
         } else {
-            *friction = friction.max(collider_friction.surface_friction(BlockFace::Front));
+            physics.friction.z = physics
+                .friction
+                .z
+                .max(collider_friction.surface(BlockFace::Front).unwrap_or(0.0));
         }
 
         move_back.z = overlap.z + overlap.z / 100.0;
@@ -545,51 +708,6 @@ fn trigger_update_on_block_change(
                     physics.velocity += f64::EPSILON;
                 }
             }
-        }
-    }
-}
-
-fn apply_acceleration(time: Res<Time<Fixed>>, mut objects: Query<&mut Physics>) {
-    for mut physics in objects.iter_mut() {
-        if physics.velocity == DVec3::ZERO && physics.acceleration == DVec3::ZERO {
-            // Stationary objects are skipped until some external force is applied to them or a
-            // block around them changes. Physics calculations are expensive.
-            continue;
-        }
-
-        let acceleration = physics.acceleration + GRAVITY;
-
-        physics.velocity += acceleration * time.delta_secs_f64();
-        physics.acceleration = DVec3::ZERO;
-    }
-}
-
-fn buoyancy(
-    world_map: Res<WorldMap>,
-    mut objects: Query<(&GlobalTransform, &mut Physics), Changed<GlobalTransform>>,
-) {
-    for (transform, mut physics) in objects.iter_mut() {
-        let Some(buoyancy) = &mut physics.buoyancy else {
-            continue;
-        };
-
-        let mut waterline_position = transform.translation();
-        waterline_position.y += buoyancy.waterline;
-
-        let block_position = BlockPosition::from(waterline_position);
-        let Some(block_id) = world_map.get_block(block_position) else {
-            continue;
-        };
-        let block_config = Blocks::get().get_config(&block_id);
-
-        let Some(drag) = block_config.drag() else {
-            continue;
-        };
-
-        let surface = block_position.y as f64 + 0.5 + block_config.collider.as_aabb().max().y;
-
-        if buoyancy.density < drag.y && waterline_position.y < surface {
-            physics.acceleration += -GRAVITY + DVec3::new(0.0, 1.0, 0.0);
         }
     }
 }

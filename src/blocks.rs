@@ -386,7 +386,7 @@ pub fn load_blocks(
                     model: None,
                     material_handle,
                     quads: mesh_primitives,
-                    friction,
+                    solid: matches!(friction, FrictionJson::Surface { .. }),
                     interactable,
                     cull_method,
                     light: light.min(15),
@@ -419,7 +419,7 @@ pub fn load_blocks(
                     model,
                     material_handle: Handle::default(),
                     quads: Vec::new(),
-                    friction,
+                    solid: matches!(friction, FrictionJson::Surface { .. }),
                     interactable,
                     cull_method: CullMethod::None,
                     light: light.min(15),
@@ -490,8 +490,8 @@ pub struct Block {
     pub material_handle: Handle<materials::BlockMaterial>,
     // List of squares meshes that make up the block.
     pub quads: Vec<QuadPrimitive>,
-    // The surface friction or drag
-    friction: Friction,
+    // Whether the block is solid or not
+    solid: bool,
     // If when the player uses their equipped item on this block it should count as an
     // interaction(true), or if it should count as trying to place its associated block(false).
     interactable: bool,
@@ -519,7 +519,7 @@ impl Block {
     }
 
     pub fn is_solid(&self) -> bool {
-        matches!(self.friction, Friction::Surface { .. })
+        self.solid
     }
 
     pub fn culls(&self, other: &Block) -> bool {
@@ -532,36 +532,6 @@ impl Block {
             // Will fuck up if two different blocks are put together. Can use const* to
             // compare pointer?
             CullMethod::OnlySelf => other.cull_method == CullMethod::OnlySelf,
-        }
-    }
-
-    pub fn surface_friction(&self, block_face: BlockFace) -> Vec3 {
-        let friction = match self.friction {
-            Friction::Surface {
-                front,
-                back,
-                right,
-                left,
-                top,
-                bottom,
-            } => match block_face {
-                BlockFace::Front => front,
-                BlockFace::Back => back,
-                BlockFace::Right => right,
-                BlockFace::Left => left,
-                BlockFace::Top => top,
-                BlockFace::Bottom => bottom,
-            },
-            Friction::Drag(_) => 0.0,
-        };
-
-        Vec3::splat(friction)
-    }
-
-    pub fn drag(&self) -> Option<Vec3> {
-        match self.friction {
-            Friction::Drag(drag) => Some(drag),
-            Friction::Surface { .. } => None,
         }
     }
 
@@ -767,7 +737,7 @@ enum BlockJson {
         quads: Option<Vec<QuadPrimitiveJson>>,
         /// The friction of the block's surfaces or the drag.
         #[serde(default)]
-        friction: Friction,
+        friction: FrictionJson,
         /// Material that should be used to render the block.
         material: String,
         /// This block will only cull the faces of other blocks when they are of the same type.
@@ -799,7 +769,7 @@ enum BlockJson {
         model: String,
         /// The friction of the block's surfaces or the drag.
         #[serde(default)]
-        friction: Friction,
+        friction: FrictionJson,
         /// If the block is interactable
         #[serde(default)]
         interactable: bool,
@@ -1023,22 +993,23 @@ impl BlockFace {
     }
 }
 
-#[derive(Debug, Deserialize)]
+#[allow(dead_code)]
+#[derive(Deserialize)]
 #[serde(untagged)]
-pub enum Friction {
+enum FrictionJson {
     Surface {
-        front: f32,
-        back: f32,
-        right: f32,
-        left: f32,
-        top: f32,
-        bottom: f32,
+        front: Option<f32>,
+        back: Option<f32>,
+        right: Option<f32>,
+        left: Option<f32>,
+        top: Option<f32>,
+        bottom: Option<f32>,
     },
-    Drag(Vec3),
+    Drag(f32),
 }
 
-impl Default for Friction {
+impl Default for FrictionJson {
     fn default() -> Self {
-        Self::Drag(Vec3::ZERO)
+        Self::Drag(f32::INFINITY)
     }
 }

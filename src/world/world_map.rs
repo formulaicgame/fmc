@@ -3,7 +3,7 @@ use std::collections::HashMap;
 use bevy::prelude::*;
 
 use crate::{
-    blocks::{BlockFace, BlockId, BlockState, Blocks, Friction},
+    blocks::{BlockFace, BlockId, BlockState, Blocks},
     game_state::GameState,
     rendering::world::ExpandedChunk,
     world::{BlockPosition, ChunkFace, ChunkPosition, chunk::Chunk},

@@ -207,10 +207,9 @@ fn load_blocks(
 
             let block_config = BlockConfig {
                 model: model_id,
-                friction: block_config_json
-                    .friction
-                    .unwrap_or(Friction::Drag(DVec3::ZERO)),
+                friction: block_config_json.friction.unwrap_or(Friction::Drag(0.0)),
                 force: block_config_json.force.unwrap_or_default(),
+                density: block_config_json.density,
                 replaceable: block_config_json.replaceable,
                 transparent: material
                     .as_ref()
@@ -327,6 +326,8 @@ struct BlockConfigJson {
     // The surface friction or drag.
     friction: Option<Friction>,
     force: Option<DVec3>,
+    #[serde(default)]
+    density: f64,
     #[serde(default)]
     replaceable: bool,
     // Renderding material name, used to get the transparency.
@@ -446,6 +447,7 @@ pub(crate) struct BlockConfig {
     /// The friction of the block's surfaces or its drag.
     pub friction: Friction,
     pub force: DVec3,
+    pub density: f64,
     /// Makes it possible to replace the block by placing another in its position.
     pub replaceable: bool,
     // Whether the block can be seen through, derived from the material.
@@ -463,11 +465,11 @@ impl BlockConfig {
         return self.transparent;
     }
 
-    pub fn surface_friction(&self, face: BlockFace) -> DVec3 {
-        self.friction.surface_friction(face)
+    pub fn surface(&self, face: BlockFace) -> Option<f64> {
+        self.friction.surface(face)
     }
 
-    pub fn drag(&self) -> Option<DVec3> {
+    pub fn drag(&self) -> Option<f64> {
         self.friction.drag()
     }
 
