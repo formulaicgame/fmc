@@ -6,7 +6,7 @@ use std::sync::Arc;
 
 use crate::blocks::{BlockData, BlockPosition};
 use crate::{
-    blocks::{BlockId, BlockState, Blocks},
+    blocks::{BlockId, BlockRegistry, BlockState},
     database::Database,
     random,
 };
@@ -112,7 +112,7 @@ impl Chunk {
     // Breaking the color limit is no big deal, an inaccurate result will only result in an
     // extra chunk load or two.
     pub(super) fn check_visible_faces(&mut self) {
-        let blocks = Blocks::get();
+        let blocks = BlockRegistry::get();
 
         self.visible_faces = [0; 6];
 
@@ -338,20 +338,6 @@ impl ChunkFace {
             ChunkFace::Bottom => ChunkFace::Top,
             ChunkFace::None => panic!("Can't get opposite of ChunkFace::None"),
         }
-    }
-
-    /// Moves the position a chunk's length in the direction of the face.
-    pub fn shift_position(&self, mut chunk_position: ChunkPosition) -> ChunkPosition {
-        match self {
-            ChunkFace::Front => chunk_position.z += Chunk::SIZE as i32,
-            ChunkFace::Back => chunk_position.z -= Chunk::SIZE as i32,
-            ChunkFace::Right => chunk_position.x += Chunk::SIZE as i32,
-            ChunkFace::Left => chunk_position.x -= Chunk::SIZE as i32,
-            ChunkFace::Top => chunk_position.y += Chunk::SIZE as i32,
-            ChunkFace::Bottom => chunk_position.y -= Chunk::SIZE as i32,
-            ChunkFace::None => {}
-        }
-        return chunk_position;
     }
 
     /// Returns the chunk face the vector placed in the middle of the chunk points at.

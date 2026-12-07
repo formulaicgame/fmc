@@ -36,7 +36,7 @@ pub const BLOCK_MATERIAL_PATH: &str = "./assets/client/materials/block";
 // TODO: Blocks needs to be a static because it is used during Chunk::load, which is part of the
 // public api, so we can't pass a private struct to it as an argument. Not the end of the world
 // and it mirrors Items which does the same for a different reason, but it is not pretty.
-static BLOCKS: once_cell::sync::OnceCell<Blocks> = once_cell::sync::OnceCell::new();
+static BLOCKS: once_cell::sync::OnceCell<BlockRegistry> = once_cell::sync::OnceCell::new();
 
 /// Handles loading block from their configuration files
 pub struct BlockPlugin;
@@ -107,7 +107,7 @@ fn load_blocks(
         files
     }
 
-    let mut blocks = Blocks {
+    let mut blocks = BlockRegistry {
         blocks: Vec::new(),
         ids: database.load_block_ids(),
     };
@@ -284,29 +284,28 @@ fn load_block_materials() -> HashMap<String, BlockMaterial> {
     return materials;
 }
 
-// TODO: The original intention was to make this public so consumers wouldn't have to worry about
-// parsing the blocks, but all the ways I can come up with for parsing arbitrary fields are bad.
-// This might still be useful for "infrastructure" plugins, in which case it would have to be made
-// public under some different name so it doesn't collide, BlockRegistry perhaps.
-//
 /// The configurations and ids of the blocks in the game.
 #[derive(Debug)]
-pub(crate) struct Blocks {
+pub struct BlockRegistry {
     // block id -> block config
     blocks: Vec<BlockConfig>,
     // block name -> block id
     ids: HashMap<String, BlockId>,
 }
 
-impl Blocks {
+impl BlockRegistry {
     #[track_caller]
     pub fn get() -> &'static Self {
         BLOCKS.get().unwrap()
     }
 
     // TODO: Better ergonomics if this doesn't take a reference?
-    pub fn get_config(&self, block_id: &BlockId) -> &BlockConfig {
+    pub(crate) fn get_config(&self, block_id: &BlockId) -> &BlockConfig {
         return &self.blocks[*block_id as usize];
+    }
+
+    pub fn get_id(&self, name: &str) -> Option<BlockId> {
+        self.ids.get(name).copied()
     }
 
     pub fn ids(&self) -> &HashMap<String, BlockId> {
@@ -637,17 +636,6 @@ impl BlockFace {
             Self::Left => Self::Right,
             Self::Top => Self::Bottom,
             Self::Bottom => Self::Top,
-        }
-    }
-
-    pub fn shift_position(&self, position: BlockPosition) -> BlockPosition {
-        match self {
-            Self::Front => position + IVec3::Z,
-            Self::Back => position - IVec3::Z,
-            Self::Right => position + IVec3::X,
-            Self::Left => position - IVec3::X,
-            Self::Top => position + IVec3::Y,
-            Self::Bottom => position - IVec3::Y,
         }
     }
 

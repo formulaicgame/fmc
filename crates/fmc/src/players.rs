@@ -7,7 +7,7 @@ use serde::{Deserialize, Serialize};
 use fmc_protocol::messages;
 
 use crate::{
-    blocks::{BlockFace, BlockId, BlockPosition, BlockRotation, BlockState, Blocks},
+    blocks::{BlockFace, BlockId, BlockPosition, BlockRegistry, BlockRotation, BlockState},
     networking::NetworkMessage,
     physics::Collider,
     transform::{GlobalTransform, Transform},
@@ -197,7 +197,7 @@ fn find_target(
     )>,
     mut player_query: Query<(Entity, &mut Targets, &Camera, &Transform)>,
 ) {
-    let blocks = Blocks::get();
+    let blocks = BlockRegistry::get();
 
     for (player_entity, mut targets, camera, transform) in player_query.iter_mut() {
         targets.clear();

@@ -15,7 +15,7 @@ use serde::Serialize;
 
 use crate::{
     assets::Assets,
-    blocks::Blocks,
+    blocks::BlockRegistry,
     models::Models,
     particle_effects::ParticleEffects,
     players::{DefaultPlayerBundle, Player},
@@ -389,7 +389,7 @@ impl ServerConfig<'_> {
     fn to_message(&self) -> Vec<u8> {
         let server_config = messages::ServerConfig {
             assets_hash: self.assets.hash,
-            block_ids: Blocks::get().ids().clone(),
+            block_ids: BlockRegistry::get().ids().clone(),
             model_ids: self.models.ids().clone(),
             particle_effect_ids: self.particle_effects.ids().clone(),
             render_distance: self.render_distance.chunks,

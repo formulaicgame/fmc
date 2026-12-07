@@ -7,7 +7,7 @@ use crate::bevy::{
 use fmc_protocol::messages;
 
 use crate::{
-    blocks::{BlockPosition, BlockSpawnFunctions, Blocks},
+    blocks::{BlockPosition, BlockRegistry, BlockSpawnFunctions},
     database::Database,
     models::Model,
     networking::{NetworkEvent, Server},
@@ -468,7 +468,7 @@ fn handle_chunk_loading_tasks(
 
             let chunk = world_map.get_chunk_mut(&new_chunk_position).unwrap();
 
-            let blocks = Blocks::get();
+            let blocks = BlockRegistry::get();
             for (index, block_id) in chunk.blocks.iter().enumerate() {
                 let block_config = blocks.get_config(block_id);
                 let spawn_function = spawn_functions.get(block_id);

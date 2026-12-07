@@ -3,7 +3,7 @@ use std::{
     ops::Index,
 };
 
-use crate::blocks::{BlockId, BlockPosition, BlockState, Blocks};
+use crate::blocks::{BlockId, BlockPosition, BlockRegistry, BlockState};
 
 use super::{
     WorldMap,
@@ -80,7 +80,12 @@ impl TerrainFeature {
         return true;
     }
 
-    fn check_bounds(&self, chunk_position: ChunkPosition, chunk: &Chunk, blocks: &Blocks) -> bool {
+    fn check_bounds(
+        &self,
+        chunk_position: ChunkPosition,
+        chunk: &Chunk,
+        blocks: &BlockRegistry,
+    ) -> bool {
         // Check against already placed blocks
         for (min, max) in self.bounding_boxes.iter().cloned() {
             for x in min.x..=max.x {
@@ -131,7 +136,7 @@ impl TerrainFeature {
             }
         }
 
-        let blocks = Blocks::get();
+        let blocks = BlockRegistry::get();
         for chunk_position in self.blocks.keys() {
             let chunk = world_map.get_chunk(chunk_position).unwrap();
             // TODO: If it intersects with another edge feature, both will be ignored. It should
@@ -170,7 +175,7 @@ impl TerrainFeature {
             return;
         }
 
-        if !self.check_bounds(chunk_position, chunk, Blocks::get()) {
+        if !self.check_bounds(chunk_position, chunk, BlockRegistry::get()) {
             // The feature is blocked by the terrain or another feature, can't be placed
             return;
         };

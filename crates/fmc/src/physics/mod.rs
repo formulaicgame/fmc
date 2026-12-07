@@ -4,7 +4,7 @@ use crate::bevy::math::{DQuat, DVec3};
 use serde::{Deserialize, Serialize};
 
 use crate::{
-    blocks::{BlockFace, BlockId, BlockPosition, BlockRotation, BlockState, Blocks},
+    blocks::{BlockFace, BlockId, BlockPosition, BlockRegistry, BlockRotation, BlockState},
     prelude::*,
     world::{ChangedBlockEvent, WorldMap, chunk::ChunkPosition},
 };
@@ -473,7 +473,7 @@ fn simulate_physics(
         physics.drag = 0.0;
         physics.buoyancy = 0.0;
 
-        let blocks = Blocks::get();
+        let blocks = BlockRegistry::get();
 
         let delta_time = DVec3::splat(time.delta_secs_f64());
         let mut new_position = transform.translation + physics.velocity * delta_time;

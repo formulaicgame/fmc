@@ -11,7 +11,8 @@ use fmc_protocol::messages;
 
 use crate::{
     blocks::{
-        BlockData, BlockFace, BlockId, BlockPosition, BlockSpawnFunctions, BlockState, Blocks,
+        BlockData, BlockFace, BlockId, BlockPosition, BlockRegistry, BlockSpawnFunctions,
+        BlockState,
     },
     database::Database,
     models::Model,
@@ -244,7 +245,7 @@ fn handle_block_updates(
                         commands.entity(old_entity).despawn();
                     }
 
-                    let block_config = Blocks::get().get_config(&block_id);
+                    let block_config = BlockRegistry::get().get_config(&block_id);
                     let spawn_function = spawn_functions.get(&block_id);
                     if spawn_function.is_some() || block_config.model.is_some() {
                         let mut entity_commands = commands.spawn(position);
