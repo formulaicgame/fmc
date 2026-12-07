@@ -327,24 +327,19 @@ pub fn load_blocks(
                             .to_array(),
                         ];
 
-                        let normal = Vec3::from(normals[0]);
-                        let normal_max =
-                            normal.abs().cmpeq(Vec3::splat(normal.abs().max_element()));
+                        let [top_left, bottom_left, top_right, _] = quad.vertices.map(Vec3::from);
+                        let right = top_right - top_left;
+                        let down = bottom_left - top_left;
 
-                        let uvs = quad.vertices.map(|[x, y, z]| {
-                            if normal_max.x {
-                                if normal.x > 0.0 {
-                                    [1.0 - z, 1.0 - y]
+                        let uvs = quad.vertices.map(|vertex| {
+                            [right, down].map(|direction| {
+                                let axis = direction.abs().max_position();
+                                if direction[axis] > 0.0 {
+                                    vertex[axis]
                                 } else {
-                                    [z, 1.0 - y]
+                                    1.0 - vertex[axis]
                                 }
-                            } else if normal_max.y {
-                                if normal.y > 0.0 { [x, z] } else { [1.0 - x, z] }
-                            } else if normal.z > 0.0 {
-                                [x, 1.0 - y]
-                            } else {
-                                [1.0 - x, 1.0 - y]
-                            }
+                            })
                         });
 
                         mesh_primitives.push(QuadPrimitive {
