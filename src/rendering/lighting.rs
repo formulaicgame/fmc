@@ -429,6 +429,7 @@ struct LightUpdateQueue {
     // This is a ring buffer to allow for prioritization of propagations. Direct sunlight for
     // example will be put at the end of the queue to have it processed first.
     propagation: VecDeque<LightUpdate>,
+    relight: Vec<usize>,
 }
 
 impl LightUpdateQueue {
@@ -436,6 +437,7 @@ impl LightUpdateQueue {
         Self {
             sunlight_pass: false,
             propagation: VecDeque::with_capacity(Chunk::SIZE.pow(2) * 6),
+            relight: Vec::new(),
         }
     }
 }
@@ -543,18 +545,6 @@ fn handle_block_updates(
                 continue;
             }
 
-            let block_config = blocks.get_config(*block_id);
-            if block_config.light_level() > 0 {
-                light_update_queues
-                    .entry(chunk_position)
-                    .or_insert_with(LightUpdateQueue::new)
-                    .propagation
-                    .push_front(LightUpdate {
-                        index: *index,
-                        light: Light::new(0, block_config.light_level()),
-                    });
-            }
-
             // In the event that the light is sunlight = 0, artificial = 0, the removal would
             // do nothing, so we substitute a false light level.
             if *light == Light::NONE {
@@ -614,7 +604,10 @@ fn handle_block_updates(
                 light.set_artificial(0);
             }
 
-            let attenuation = blocks.get_config(chunk[removal.index]).light_attenuation();
+            let is_light_source = blocks.get_config(chunk[removal.index]).light_level() > 0;
+            if *light != Light::NONE || is_light_source {
+                update_queue.relight.push(removal.index);
+            }
 
             if removed_light != Light::NONE {
                 for block_offset in [
@@ -648,53 +641,6 @@ fn handle_block_updates(
                             .or_default()
                             .push(removal_update);
                     }
-                }
-            } else if light.attenuate(attenuation, true) != Light::NONE {
-                let light = *light;
-                for block_offset in [
-                    IVec3::NEG_Y,
-                    IVec3::Y,
-                    IVec3::X,
-                    IVec3::NEG_X,
-                    IVec3::Z,
-                    IVec3::NEG_Z,
-                ] {
-                    let block_position = BlockPosition::from(removal.index) + block_offset;
-                    let index = block_position.as_chunk_index();
-                    let adjacent_chunk_position =
-                        chunk_position + ChunkPosition::from(block_position);
-
-                    let propagated_light =
-                        light.attenuate(attenuation, block_offset == IVec3::NEG_Y);
-
-                    if propagated_light == Light::NONE {
-                        continue;
-                    }
-
-                    let update_queue = if adjacent_chunk_position != chunk_position {
-                        if let Some(adj) = light_update_queues.get_mut(&adjacent_chunk_position) {
-                            adj
-                        } else if light_map.chunks.contains_key(&adjacent_chunk_position) {
-                            light_update_queues
-                                .entry(adjacent_chunk_position)
-                                .or_insert_with(LightUpdateQueue::new)
-                        } else {
-                            continue;
-                        }
-                    } else {
-                        let adjacent_light = light_chunk[index];
-                        if adjacent_light.sunlight() >= propagated_light.sunlight()
-                            && adjacent_light.artificial() >= propagated_light.artificial()
-                        {
-                            continue;
-                        }
-                        &mut update_queue
-                    };
-
-                    update_queue.propagation.push_front(LightUpdate {
-                        index,
-                        light: propagated_light,
-                    });
                 }
             }
         }
@@ -822,6 +768,18 @@ fn propagate_light(
                         }
                     }
                 }
+            }
+        }
+
+        for index in update_queue.relight.drain(..) {
+            let mut light = std::mem::take(&mut light_chunk[index]);
+            let light_level = blocks.get_config(chunk[index]).light_level();
+            light.set_artificial(light.artificial().max(light_level));
+
+            if light != Light::NONE {
+                update_queue
+                    .propagation
+                    .push_back(LightUpdate { index, light });
             }
         }
 
