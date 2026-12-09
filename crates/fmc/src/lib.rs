@@ -4,6 +4,7 @@ pub mod audio;
 /// The game's blocks.
 pub mod blocks;
 pub mod commands;
+pub mod contact;
 /// Database connection management
 pub mod database;
 /// The game's items.
@@ -44,6 +45,7 @@ pub mod prelude {
     #[doc(hidden)]
     pub use bevy_ecs;
 
+    pub use crate::contact::AddBlockContact;
     pub use crate::plugins::AddPluginMessage;
     pub use crate::transform::prelude::*;
     pub use bevy_app::prelude::*;
@@ -110,6 +112,7 @@ impl PluginGroup for DefaultPlugins {
             .add(particle_effects::ParticleEffectPlugin)
             .add(physics::PhysicsPlugin)
             .add(players::PlayersPlugin)
+            .add(contact::ContactPlugin)
     }
 }
 

@@ -68,7 +68,7 @@ impl Collider {
     }
 
     /// Iterator over the block positions inside the collider
-    fn iter_block_positions(
+    pub(crate) fn iter_block_positions(
         &self,
         transform: &Transform,
     ) -> impl IntoIterator<Item = BlockPosition> {
