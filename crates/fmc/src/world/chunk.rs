@@ -81,7 +81,7 @@ impl Chunk {
     }
 
     pub fn set_block(&mut self, index: usize, block_id: BlockId) -> BlockId {
-        std::mem::replace(&mut self.blocks[index], block_id)
+        std::mem::replace(&mut self[index], block_id)
     }
 
     pub fn get_block_state(&self, index: &usize) -> Option<BlockState> {
