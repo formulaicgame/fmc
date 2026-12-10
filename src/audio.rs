@@ -3,7 +3,7 @@ use fmc_protocol::messages;
 
 use crate::{game_state::GameState, settings::Settings, world::Origin};
 
-const AUDIO_PATH: &str = "server_assets/active/audio/";
+pub const AUDIO_PATH: &str = "server_assets/active/audio/";
 
 pub struct AudioPlugin;
 impl Plugin for AudioPlugin {

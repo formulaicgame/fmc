@@ -2,6 +2,7 @@ use std::collections::{HashMap, HashSet};
 
 use bevy::{
     animation::RepeatAnimation,
+    audio::Volume,
     camera::primitives::Aabb,
     ecs::message::MessageCursor,
     gltf::Gltf,
@@ -19,6 +20,7 @@ use wasmtime::{
 
 use crate::{
     assets::models::{Model, Models},
+    audio::AUDIO_PATH,
     game_state::GameState,
     models::ModelEntities,
     networking::NetworkClient,
@@ -1072,6 +1074,28 @@ impl wit::PluginImports for WasmState {
         };
 
         transform.translation = position.into();
+    }
+
+    fn play_sound(
+        &mut self,
+        sound: String,
+        position: Option<wit::Vec3>,
+        volume: f32,
+        speed: f32,
+    ) {
+        let world = self.world();
+        let source = world
+            .resource::<AssetServer>()
+            .load::<AudioSource>(AUDIO_PATH.to_owned() + &sound);
+
+        world.spawn((
+            Transform::from_translation(position.map(Vec3::from).unwrap_or_default()),
+            AudioPlayer(source),
+            PlaybackSettings::DESPAWN
+                .with_spatial(position.is_some())
+                .with_speed(speed)
+                .with_volume(Volume::Linear(volume.clamp(0.0, 1.0))),
+        ));
     }
 
     fn get_keyboard(&mut self) -> wit::Keyboard {

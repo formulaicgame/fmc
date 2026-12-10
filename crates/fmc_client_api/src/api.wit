@@ -187,6 +187,8 @@ world plugin {
     import get-player-position: func() -> vec3;
     import set-player-position: func(position: vec3);
 
+    import play-sound: func(sound: string, position: option<vec3>, volume: f32, speed: f32);
+
     import camera;
     import ui;
 
