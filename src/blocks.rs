@@ -566,6 +566,7 @@ pub struct ParticleEmitterConfig {
     pub color: Vec4,
     pub interval: [f32; 2],
     pub offset: Vec3,
+    pub rotation: Quat,
 }
 
 #[derive(Deserialize)]
@@ -577,6 +578,8 @@ struct ParticleEmitterJson {
     interval: [f32; 2],
     #[serde(default = "ParticleEmitterJson::default_offset")]
     offset: Vec3,
+    #[serde(default)]
+    rotation: Quat,
 }
 
 impl ParticleEmitterJson {
@@ -625,6 +628,7 @@ impl ParticleEmitterJson {
             color: self.color,
             interval: self.interval,
             offset: self.offset,
+            rotation: self.rotation.normalize(),
         })
     }
 }

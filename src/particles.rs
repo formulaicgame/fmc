@@ -306,7 +306,7 @@ impl ParticleEmitter {
         Self {
             effect: config.effect,
             position: block_position.as_dvec3() + offset.as_dvec3(),
-            rotation,
+            rotation: rotation * config.rotation,
             texture: config.texture.clone(),
             color: config.color,
             interval: config.interval,
