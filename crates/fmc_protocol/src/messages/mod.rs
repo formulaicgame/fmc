@@ -31,7 +31,9 @@ mod audio;
 pub use audio::{EnableClientAudio, Sound};
 
 mod particles;
-pub use particles::{DeleteParticleEmitter, ParticleEffect, ParticleEmitter};
+pub use particles::{
+    DeleteParticle, DeleteParticleEmitter, Particle, ParticleEffect, ParticleEmitter,
+};
 
 mod plugins;
 pub use plugins::{Plugin, PluginData};

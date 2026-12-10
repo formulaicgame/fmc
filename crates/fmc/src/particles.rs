@@ -1,16 +1,13 @@
 use std::collections::HashMap;
 
-use crate::bevy::{
-    ecs::system::SystemParam,
-    math::{DQuat, DVec3},
-    prelude::*,
-};
+use crate::bevy::{ecs::system::SystemParam, math::DQuat, prelude::*};
 use fmc_protocol::messages;
 
 use crate::{
     assets::AssetSet,
+    models::ModelSystems,
     networking::Server,
-    transform::GlobalTransform,
+    transform::{GlobalTransform, Transform},
     visibility::{EntityMap, Observers, Visibility, VisibilitySystems},
     world::{ChunkSubscriptionEvent, ChunkSubscriptions, chunk::ChunkPosition},
 };
@@ -19,8 +16,8 @@ pub const PARTICLE_EFFECT_PATH: &str = "./assets/client/particle_effects/";
 
 pub type ParticleEffectId = u32;
 
-pub struct ParticleEffectPlugin;
-impl Plugin for ParticleEffectPlugin {
+pub struct ParticlePlugin;
+impl Plugin for ParticlePlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(
             PreStartup,
@@ -32,6 +29,12 @@ impl Plugin for ParticleEffectPlugin {
                 send_emitters,
                 send_emitters_on_chunk_subscription,
                 remove_emitters,
+                (
+                    send_particles,
+                    send_particles_on_chunk_subscription,
+                    remove_particles,
+                )
+                    .after(ModelSystems),
             )
                 .after(VisibilitySystems),
         );
@@ -85,7 +88,6 @@ impl ParticleEffects {
 pub struct ParticleEffect {
     name: String,
     texture: String,
-    rotation: Quat,
     color: Vec4,
 }
 
@@ -94,14 +96,8 @@ impl ParticleEffect {
         Self {
             name: name.into(),
             texture: texture.into(),
-            rotation: Quat::IDENTITY,
             color: Vec4::ONE,
         }
-    }
-
-    pub fn with_rotation(mut self, rotation: Quat) -> Self {
-        self.rotation = rotation;
-        self
     }
 
     pub fn with_color(mut self, color: Vec4) -> Self {
@@ -119,23 +115,24 @@ pub struct ParticleSpawner<'w> {
 }
 
 impl<'w> ParticleSpawner<'w> {
-    pub fn spawn(&self, position: DVec3, effect: ParticleEffect) {
-        let Some(id) = self.effects.get_id(&effect.name) else {
+    pub fn spawn(&self, effect: ParticleEffect, transform: Transform) {
+        let Some(asset_id) = self.effects.get_id(&effect.name) else {
             warn!("Tried to spawn unknown particle effect '{}'", effect.name);
             return;
         };
         let Some(subscribers) = self
             .chunk_subscriptions
-            .get_subscribers(&ChunkPosition::from(position))
+            .get_subscribers(&ChunkPosition::from(transform.translation))
         else {
             return;
         };
         self.net.send_many(
             subscribers,
             messages::ParticleEffect {
-                id,
-                position,
-                rotation: effect.rotation,
+                asset_id,
+                position: transform.translation,
+                rotation: transform.rotation.as_quat(),
+                scale: transform.scale.as_vec3(),
                 texture: effect.texture,
                 color: effect.color,
             },
@@ -262,6 +259,131 @@ fn remove_emitters(
             net.send_many(
                 subs,
                 messages::DeleteParticleEmitter {
+                    id: entity.index_u32(),
+                },
+            );
+        }
+    }
+}
+
+#[derive(Component, Clone, Debug)]
+#[require(Visibility, Transform, ChunkPosition, Observers)]
+pub struct Particle {
+    pub texture: String,
+    pub color: Vec4,
+    pub animation_duration: Option<f32>,
+    pub vertical_billboard: bool,
+    pub unlit: bool,
+}
+
+impl Particle {
+    fn to_message(
+        &self,
+        entity: Entity,
+        maybe_parent: Option<&ChildOf>,
+        transform: &Transform,
+    ) -> messages::Particle {
+        messages::Particle {
+            id: entity.index_u32(),
+            parent_model_id: maybe_parent.map(|parent| parent.parent().index_u32()),
+            position: transform.translation,
+            scale: transform.scale.as_vec3(),
+            texture: self.texture.clone(),
+            color: self.color,
+            animation_duration: self.animation_duration,
+            vertical_billboard: self.vertical_billboard,
+            unlit: self.unlit,
+        }
+    }
+}
+
+fn send_particles(
+    net: Res<Server>,
+    chunk_subscriptions: Res<ChunkSubscriptions>,
+    particle_query: Query<
+        (
+            Entity,
+            Option<&ChildOf>,
+            &Particle,
+            &Visibility,
+            &Observers,
+            &Transform,
+            &GlobalTransform,
+        ),
+        Or<(Changed<Particle>, Changed<Visibility>)>,
+    >,
+) {
+    for (entity, maybe_parent, particle, visibility, observers, transform, global_transform) in
+        particle_query.iter()
+    {
+        let chunk_position = ChunkPosition::from(global_transform.translation());
+        let Some(subs) = chunk_subscriptions.get_subscribers(&chunk_position) else {
+            continue;
+        };
+
+        if visibility.is_visible() {
+            net.send_many(
+                observers.filter(subs),
+                particle.to_message(entity, maybe_parent, transform),
+            );
+        } else {
+            net.send_many(
+                observers.filter(subs),
+                messages::DeleteParticle {
+                    id: entity.index_u32(),
+                },
+            );
+        }
+    }
+}
+
+fn send_particles_on_chunk_subscription(
+    net: Res<Server>,
+    entity_map: Res<EntityMap>,
+    particle_query: Query<(
+        Option<&ChildOf>,
+        &Particle,
+        &Visibility,
+        &Observers,
+        &Transform,
+    )>,
+    mut chunk_sub_events: MessageReader<ChunkSubscriptionEvent>,
+) {
+    for chunk_sub in chunk_sub_events.read() {
+        for entity in entity_map.iter_entities(&chunk_sub.chunk_position) {
+            let Ok((maybe_parent, particle, visibility, observers, transform)) =
+                particle_query.get(entity)
+            else {
+                continue;
+            };
+
+            if !visibility.is_visible() || !observers.is_included(chunk_sub.player_entity) {
+                continue;
+            }
+
+            net.send_one(
+                chunk_sub.player_entity,
+                particle.to_message(entity, maybe_parent, transform),
+            );
+        }
+    }
+}
+
+fn remove_particles(
+    net: Res<Server>,
+    entity_map: Res<EntityMap>,
+    chunk_subscriptions: Res<ChunkSubscriptions>,
+    mut removed_particles: RemovedComponents<Particle>,
+) {
+    for entity in removed_particles.read() {
+        let Some(chunk_position) = entity_map.chunk_position(&entity) else {
+            continue;
+        };
+
+        if let Some(subs) = chunk_subscriptions.get_subscribers(&chunk_position) {
+            net.send_many(
+                subs,
+                messages::DeleteParticle {
                     id: entity.index_u32(),
                 },
             );

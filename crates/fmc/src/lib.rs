@@ -12,7 +12,7 @@ pub mod items;
 /// The game's models.
 pub mod models;
 pub mod networking;
-pub mod particle_effects;
+pub mod particles;
 pub mod permissions;
 pub mod physics;
 /// Basic player functionality
@@ -109,7 +109,7 @@ impl PluginGroup for DefaultPlugins {
             .add(items::ItemPlugin)
             .add(visibility::VisibilityPlugin)
             .add(models::ModelPlugin)
-            .add(particle_effects::ParticleEffectPlugin)
+            .add(particles::ParticlePlugin)
             .add(physics::PhysicsPlugin)
             .add(players::PlayersPlugin)
             .add(contact::ContactPlugin)

@@ -6,10 +6,8 @@ use fmc_173::{
     // networking, physics, etc... Things that are specific to the game are found in
     // the 'fmc_173' module, mobs, items and the like.
     fmc::{
-        networking::Server,
-        particle_effects::ParticleEffects,
+        particles::{ParticleEffect, ParticleSpawner},
         players::{Camera, Player},
-        protocol::messages,
     },
     // The prelude includes many of Bevy's often used primitives.
     // If you don't know Bevy yet, these are some useful resources:
@@ -36,25 +34,14 @@ impl Plugin for Mod {
 }
 
 // Spawns a particle effect in front of all players
-fn barf(
-    server: Res<Server>,
-    particle_effects: Res<ParticleEffects>,
-    players: Query<(Entity, &Transform, &Camera), With<Player>>,
-) {
-    for (player_entity, transform, camera) in players.iter() {
-        let camera_position = transform.translation + camera.translation;
+fn barf(particles: ParticleSpawner, players: Query<(&Transform, &Camera), With<Player>>) {
+    for (transform, camera) in players.iter() {
+        let camera_position = transform.translation + camera.offset;
         let forward = camera.forward();
 
-        let position = camera_position + forward;
-        server.send_one(
-            player_entity,
-            messages::ParticleEffect {
-                id: particle_effects.get_id("barf").unwrap(),
-                position,
-                rotation: Quat::IDENTITY,
-                texture: String::from("blocks/grass_top.png"),
-                color: Vec4::ONE,
-            },
+        particles.spawn(
+            ParticleEffect::new("barf", "blocks/grass_top.png"),
+            Transform::from_translation(camera_position + forward),
         );
     }
 }

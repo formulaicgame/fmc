@@ -13,6 +13,7 @@ use crate::{
     assets::particles::{ParticleEffect, ParticleEffectAssetId, ParticleEffects, ParticleTextures},
     blocks::{BlockRotation, BlockState, Blocks, ParticleEmitterConfig},
     game_state::GameState,
+    models::ModelEntities,
     rendering::{light_texture::LIGHT_TEXTURE, materials::ParticleMaterial},
     settings::Settings,
     utils,
@@ -28,7 +29,8 @@ impl Plugin for ParticlePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BlockParticleEmitters>()
             .init_resource::<ServerParticleEmitters>()
-            .add_systems(OnEnter(GameState::Launcher), clear_emitters)
+            .init_resource::<ManagedParticles>()
+            .add_systems(OnEnter(GameState::Launcher), cleanup)
             .add_systems(
                 FixedUpdate,
                 simulate_particle_physics.run_if(in_state(GameState::Playing)),
@@ -36,6 +38,7 @@ impl Plugin for ParticlePlugin {
             .add_systems(
                 Update,
                 (
+                    handle_effects_from_server,
                     handle_particles_from_server,
                     (
                         (load_block_emitters, unload_block_emitters).chain(),
@@ -69,7 +72,7 @@ impl Particle {
     }
 }
 
-fn handle_particles_from_server(
+fn handle_effects_from_server(
     mut commands: Commands,
     time: Res<Time>,
     origin: Res<Origin>,
@@ -80,8 +83,8 @@ fn handle_particles_from_server(
     mut rng: Local<utils::Rng>,
 ) {
     for event in new_effects.read() {
-        let Some(effect) = particle_effects.get(&event.id) else {
-            warn!("Received invalid particle effect id: {}", event.id);
+        let Some(effect) = particle_effects.get(&event.asset_id) else {
+            warn!("Received invalid particle effect id: {}", event.asset_id);
             continue;
         };
 
@@ -104,7 +107,94 @@ fn handle_particles_from_server(
             origin.as_ivec3(),
             origin.to_local(event.position),
             event.rotation,
+            event.scale,
         );
+    }
+}
+
+#[derive(Resource, Default, Deref, DerefMut)]
+struct ManagedParticles(HashMap<u32, Entity>);
+
+fn handle_particles_from_server(
+    mut commands: Commands,
+    time: Res<Time>,
+    origin: Res<Origin>,
+    asset_server: Res<AssetServer>,
+    particle_textures: Res<ParticleTextures>,
+    model_entities: Res<ModelEntities>,
+    mut managed_particles: ResMut<ManagedParticles>,
+    mut deleted_particles: MessageReader<messages::DeleteParticle>,
+    mut new_particles: MessageReader<messages::Particle>,
+) {
+    for deleted_particle in deleted_particles.read() {
+        if let Some(entity) = managed_particles.remove(&deleted_particle.id) {
+            commands.entity(entity).try_despawn();
+        }
+    }
+
+    for particle in new_particles.read() {
+        if let Some(entity) = managed_particles.remove(&particle.id) {
+            commands.entity(entity).try_despawn();
+        }
+
+        let Some(texture) = particle_textures.get(&particle.texture).cloned() else {
+            warn!(
+                "Received invalid particle texture, no texture at: {}",
+                particle.texture
+            );
+            continue;
+        };
+
+        let (translation, offset, parent) = match particle.parent_model_id {
+            Some(parent_model_id) => match model_entities.get_entity(&parent_model_id) {
+                Some(parent) => (Vec3::ZERO, particle.position.as_vec3(), Some(parent)),
+                None => {
+                    warn!(
+                        "Received a particle for a parent model that doesn't exist, model id: {}",
+                        parent_model_id
+                    );
+                    continue;
+                }
+            },
+            None => (origin.to_local(particle.position), Vec3::ZERO, None),
+        };
+
+        let material = asset_server.add(ParticleMaterial {
+            texture,
+            base_color: Srgba::from_vec4(particle.color),
+            lifetime: Vec2::ZERO,
+            animation_duration: particle.animation_duration.unwrap_or(0.0),
+            vertical_billboard: particle.vertical_billboard as u32,
+            unlit: particle.unlit as u32,
+            random_uv: UVec2::ZERO,
+            spawn_time: time.elapsed_secs_wrapped(),
+            light_texture: LIGHT_TEXTURE,
+            origin: origin.as_ivec3(),
+        });
+
+        let mut mesh = Rectangle::from_length(1.0).mesh().build();
+        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![offset.to_array(); 4]);
+
+        let mut entity_commands = commands.spawn((
+            Transform {
+                translation,
+                scale: particle.scale,
+                ..default()
+            },
+            Mesh3d(asset_server.add(mesh)),
+            MeshMaterial3d(material),
+        ));
+
+        match parent {
+            Some(parent) => {
+                entity_commands.insert(ChildOf(parent));
+            }
+            None => {
+                entity_commands.insert(MovesWithOrigin);
+            }
+        }
+
+        managed_particles.insert(particle.id, entity_commands.id());
     }
 }
 
@@ -119,18 +209,24 @@ fn spawn_effect(
     origin: IVec3,
     position: Vec3,
     rotation: Quat,
+    effect_scale: Vec3,
 ) {
     let material = asset_server.add(ParticleMaterial {
         texture,
         base_color: Srgba::from_vec4(color),
         lifetime: Vec2::from_array(effect.lifetime),
+        animation_duration: effect.animation_duration.unwrap_or(0.0),
+        vertical_billboard: effect.vertical_billboard as u32,
+        unlit: effect.unlit as u32,
         random_uv: effect.random_uv.unwrap_or_default(),
         spawn_time,
         light_texture: LIGHT_TEXTURE,
         origin,
     });
 
-    let mesh = asset_server.add(Rectangle::from_length(0.5).mesh().build());
+    let mut mesh = Rectangle::from_length(0.5).mesh().build();
+    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0; 3]; 4]);
+    let mesh = asset_server.add(mesh);
 
     for _ in 0..effect.count {
         let local_position = effect.position(rng);
@@ -139,7 +235,7 @@ fn spawn_effect(
         let velocity = rotation * local_velocity;
 
         let (min, max) = (effect.size_range[0], effect.size_range[1]);
-        let scale = Vec3::splat(min + (max - min) * rng.next_f32());
+        let scale = Vec3::splat(min + (max - min) * rng.next_f32()) * effect_scale;
 
         // Same as from bevy_pbr::utils
         // The lifetime needs to match in the shader in order to have the correct
@@ -219,12 +315,14 @@ impl ParticleEmitter {
     }
 }
 
-fn clear_emitters(
+fn cleanup(
     mut block_emitters: ResMut<BlockParticleEmitters>,
     mut server_emitters: ResMut<ServerParticleEmitters>,
+    mut managed_particles: ResMut<ManagedParticles>,
 ) {
     block_emitters.chunks.clear();
     server_emitters.clear();
+    managed_particles.clear();
 }
 
 fn load_block_emitters(
@@ -377,6 +475,7 @@ fn emit_from_emitters(
             origin.as_ivec3(),
             origin.to_local(emitter.position),
             emitter.rotation,
+            Vec3::ONE,
         );
     }
 }

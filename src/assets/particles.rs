@@ -59,6 +59,7 @@ pub struct ParticleEffect {
     velocity: Velocity,
     pub count: u32,
     pub lifetime: [f32; 2],
+    pub animation_duration: Option<f32>,
     pub acceleration: Vec3,
     pub friction: Vec3,
     pub collision: bool,
@@ -66,6 +67,10 @@ pub struct ParticleEffect {
     /// For each particle spawned, render it with a smaller section of the texture. Measured in
     /// 1/16 units, first element is minimum amount, last is max
     pub random_uv: Option<UVec2>,
+    #[serde(default)]
+    pub vertical_billboard: bool,
+    #[serde(default)]
+    pub unlit: bool,
 }
 
 impl ParticleEffect {
@@ -75,13 +80,15 @@ impl ParticleEffect {
                 center,
                 radius,
                 sampling,
+                axis,
             } => {
                 let angle = rng.next_f32() * std::f32::consts::TAU;
                 let r = match sampling {
                     Sampling::Surface => radius,
                     Sampling::Volume => radius * rng.next_f32().sqrt(),
                 };
-                center + Vec3::new(r * angle.cos(), 0.0, r * angle.sin())
+                let (a, b) = axis.normalize().any_orthonormal_pair();
+                center + r * (angle.cos() * a + angle.sin() * b)
             }
             Position::Sphere {
                 center,
@@ -129,6 +136,7 @@ enum Position {
         center: Vec3,
         radius: f32,
         sampling: Sampling,
+        axis: Vec3,
     },
     Sphere {
         center: Vec3,

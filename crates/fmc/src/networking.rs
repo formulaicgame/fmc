@@ -17,7 +17,7 @@ use crate::{
     assets::Assets,
     blocks::BlockRegistry,
     models::Models,
-    particle_effects::ParticleEffects,
+    particles::ParticleEffects,
     players::{DefaultPlayerBundle, Player},
     prelude::*,
     world::MaxRenderDistance,

@@ -18,7 +18,7 @@ use crate::{
     assets::AssetSet,
     database::Database,
     models::{ModelAssetId, Models},
-    particle_effects::{ParticleEffects, ParticleEmitter},
+    particles::{ParticleEffects, ParticleEmitter},
     physics::{Collider, ColliderJson, Friction, shapes::Aabb},
     players::Camera,
     prelude::*,

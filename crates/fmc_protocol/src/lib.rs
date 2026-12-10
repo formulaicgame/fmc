@@ -43,6 +43,8 @@ pub enum MessageType {
     EnableClientAudio,
     Sound,
     ParticleEffect,
+    Particle,
+    DeleteParticle,
     ParticleEmitter,
     DeleteParticleEmitter,
     Plugin,

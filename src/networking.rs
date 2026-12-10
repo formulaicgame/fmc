@@ -48,6 +48,8 @@ impl Plugin for ClientPlugin {
             .add_message::<messages::EnableClientAudio>()
             .add_message::<messages::Sound>()
             .add_message::<messages::ParticleEffect>()
+            .add_message::<messages::Particle>()
+            .add_message::<messages::DeleteParticle>()
             .add_message::<messages::ParticleEmitter>()
             .add_message::<messages::DeleteParticleEmitter>()
             .add_message::<messages::Plugin>()
@@ -540,6 +542,8 @@ struct MessageWriters<'w> {
     enable_client_audio: MessageWriter<'w, messages::EnableClientAudio>,
     sound: MessageWriter<'w, messages::Sound>,
     particle_effect: MessageWriter<'w, messages::ParticleEffect>,
+    particle: MessageWriter<'w, messages::Particle>,
+    delete_particle: MessageWriter<'w, messages::DeleteParticle>,
     particle_emitter: MessageWriter<'w, messages::ParticleEmitter>,
     delete_particle_emitter: MessageWriter<'w, messages::DeleteParticleEmitter>,
     plugin: MessageWriter<'w, messages::Plugin>,
@@ -594,6 +598,8 @@ fn read_messages(net: ResMut<NetworkClient>, mut message_writers: MessageWriters
             EnableClientAudio => receive!(enable_client_audio),
             Sound => receive!(sound),
             ParticleEffect => receive!(particle_effect),
+            Particle => receive!(particle),
+            DeleteParticle => receive!(delete_particle),
             ParticleEmitter => receive!(particle_emitter),
             DeleteParticleEmitter => receive!(delete_particle_emitter),
             Plugin => receive!(plugin),
