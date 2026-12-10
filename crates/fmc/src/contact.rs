@@ -247,6 +247,7 @@ pub struct Contact {
     touching: Vec<(BlockPosition, BlockId)>,
     velocity: DVec3,
     last_position: Option<DVec3>,
+    elapsed: f64,
     previous_contacts: Vec<(usize, BlockPosition, BlockId)>,
 }
 
@@ -263,17 +264,21 @@ fn add_contact(add: On<Add<Player>>, mut commands: Commands) {
 fn update(
     time: Res<Time>,
     world_map: Res<WorldMap>,
-    mut contacts: Query<(&Transform, &Collider, &mut Contact)>,
+    mut contacts: Query<(Ref<Transform>, &Collider, &mut Contact)>,
 ) {
     let delta_time = time.delta_secs_f64();
     let blocks = BlockRegistry::get();
 
     for (transform, collider, mut contact) in contacts.iter_mut() {
         let position = transform.translation;
-        if let Some(last_position) = contact.last_position {
-            contact.velocity = (position - last_position) / delta_time
+        contact.elapsed += delta_time;
+        if transform.is_changed() {
+            if let Some(last_position) = contact.last_position {
+                contact.velocity = (position - last_position) / contact.elapsed;
+            }
+            contact.last_position = Some(position);
+            contact.elapsed = 0.0;
         }
-        contact.last_position = Some(position);
 
         fn grow(aabb: Aabb) -> Aabb {
             Aabb {
@@ -289,7 +294,7 @@ fn update(
 
         contact.touching.clear();
 
-        for block_position in grown.iter_block_positions(transform) {
+        for block_position in grown.iter_block_positions(&transform) {
             let Some(block_id) = world_map.get_block(block_position) else {
                 continue;
             };
@@ -309,7 +314,7 @@ fn update(
             };
 
             if grown
-                .intersection(transform, &block_transform, &block_config.collider)
+                .intersection(&transform, &block_transform, &block_config.collider)
                 .is_none()
             {
                 continue;
