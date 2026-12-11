@@ -18,9 +18,3 @@ pub struct Sound {
     /// Path to sound that should be played.
     pub sound: String,
 }
-
-/// For responsiveness the client is able to play the sound of walking on/in blocks, this allows the server
-/// to decide if it should be enabled or not.
-#[cfg_attr(feature = "bevy", derive(Message))]
-#[derive(ClientBound, Serialize, Deserialize, Debug, Clone, Default)]
-pub struct EnableClientAudio(pub bool);

@@ -40,7 +40,6 @@ pub enum MessageType {
     PlayerPosition,
     PlayerRotation,
     GuiSetting,
-    EnableClientAudio,
     Sound,
     ParticleEffect,
     Particle,

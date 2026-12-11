@@ -194,7 +194,6 @@ pub fn load_blocks(
                 light_attenuation,
                 light,
                 fog,
-                sound,
                 placement,
                 particle_emitters,
             } => {
@@ -387,7 +386,6 @@ pub fn load_blocks(
                     light: light.min(15),
                     light_attenuation: light_attenuation.unwrap_or(15).min(15),
                     fog_settings,
-                    sound,
                     placement,
                     aabb,
                     particle_emitters,
@@ -399,7 +397,6 @@ pub fn load_blocks(
                 model,
                 friction,
                 interactable,
-                sound,
                 light,
                 placement,
             } => {
@@ -420,7 +417,6 @@ pub fn load_blocks(
                     light: light.min(15),
                     light_attenuation: 1,
                     fog_settings: None,
-                    sound,
                     placement,
                     aabb: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
                     particle_emitters: Vec::new(),
@@ -499,8 +495,6 @@ pub struct Block {
     light_attenuation: u8,
     // Fog rendered if the camera is inside the bounds of the cube.
     fog_settings: Option<DistanceFog>,
-    // Sounds played when walked on or in (random pick)
-    sound: Sound,
     // How the block can be placed
     placement: BlockPlacement,
     // The bounding box of the block
@@ -544,10 +538,6 @@ impl Block {
 
     pub fn fog_settings(&self) -> Option<&DistanceFog> {
         self.fog_settings.as_ref()
-    }
-
-    pub fn step_sounds(&self) -> &Vec<String> {
-        &self.sound.step
     }
 
     pub fn aabb(&self) -> &Aabb {
@@ -752,9 +742,6 @@ enum BlockJson {
         light: u8,
         /// If fog should be rendered when the player camera is inside the block.
         fog: Option<FogJson>,
-        /// Sounds played when walking on/in block
-        #[serde(default)]
-        sound: Sound,
         /// Block placement rules
         #[serde(default)]
         placement: BlockPlacement,
@@ -772,9 +759,6 @@ enum BlockJson {
         /// If the block is interactable
         #[serde(default)]
         interactable: bool,
-        /// Sounds played when walking on/in block
-        #[serde(default)]
-        sound: Sound,
         /// Light emitted by the block
         #[serde(default)]
         light: u8,
@@ -818,12 +802,6 @@ impl BlockJson {
 
         return Ok(config);
     }
-}
-
-#[derive(Debug, Deserialize, Default)]
-pub struct Sound {
-    #[serde(default)]
-    pub step: Vec<String>,
 }
 
 #[derive(Deserialize, Debug)]

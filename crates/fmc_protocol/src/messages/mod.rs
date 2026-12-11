@@ -28,7 +28,7 @@ mod interfaces;
 pub use interfaces::GuiSetting;
 
 mod audio;
-pub use audio::{EnableClientAudio, Sound};
+pub use audio::Sound;
 
 mod particles;
 pub use particles::{

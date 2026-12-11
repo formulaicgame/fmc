@@ -58,6 +58,19 @@ impl<'w> AudioPlayer<'w> {
             .send_many(subscribers, sound.to_message(Some(position)));
     }
 
+    pub fn play_at_except(&self, position: DVec3, excluded_entity: Entity, sound: Sound) {
+        let chunk_position = ChunkPosition::from(position);
+        let Some(subscribers) = self.chunk_subscriptions.get_subscribers(&chunk_position) else {
+            return;
+        };
+        self.net.send_many(
+            subscribers
+                .iter()
+                .filter(|subscriber| **subscriber != excluded_entity),
+            sound.to_message(Some(position)),
+        );
+    }
+
     pub fn play_for(&self, player_entity: Entity, sound: Sound) {
         self.net.send_one(player_entity, sound.to_message(None));
     }

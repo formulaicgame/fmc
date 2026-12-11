@@ -45,7 +45,6 @@ impl Plugin for ClientPlugin {
             .add_message::<messages::PlayerPosition>()
             .add_message::<messages::PlayerRotation>()
             .add_message::<messages::GuiSetting>()
-            .add_message::<messages::EnableClientAudio>()
             .add_message::<messages::Sound>()
             .add_message::<messages::ParticleEffect>()
             .add_message::<messages::Particle>()
@@ -539,7 +538,6 @@ struct MessageWriters<'w> {
     player_position: MessageWriter<'w, messages::PlayerPosition>,
     player_rotation: MessageWriter<'w, messages::PlayerRotation>,
     gui_setting: MessageWriter<'w, messages::GuiSetting>,
-    enable_client_audio: MessageWriter<'w, messages::EnableClientAudio>,
     sound: MessageWriter<'w, messages::Sound>,
     particle_effect: MessageWriter<'w, messages::ParticleEffect>,
     particle: MessageWriter<'w, messages::Particle>,
@@ -595,7 +593,6 @@ fn read_messages(net: ResMut<NetworkClient>, mut message_writers: MessageWriters
             PlayerPosition => receive!(player_position),
             PlayerRotation => receive!(player_rotation),
             GuiSetting => receive!(gui_setting),
-            EnableClientAudio => receive!(enable_client_audio),
             Sound => receive!(sound),
             ParticleEffect => receive!(particle_effect),
             Particle => receive!(particle),
