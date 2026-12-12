@@ -15,8 +15,8 @@ pub use blocks::BlockUpdates;
 /// Things like players, the sun/skybox, arrows. Everything that is not a block.
 mod models;
 pub use models::{
-    DeleteModel, ModelColor, ModelPlayAnimation, ModelUpdateAsset, ModelUpdateTransform, NewModel,
-    SpawnCustomModel,
+    DeleteModel, ModelBone, ModelColor, ModelPlayAnimation, ModelTransform, ModelUpdateAsset,
+    NewModel, SpawnCustomModel,
 };
 
 /// Changes to the player.

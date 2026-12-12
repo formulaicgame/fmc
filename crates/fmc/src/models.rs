@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use std::collections::{HashMap, HashSet};
 
 use crate::bevy::{math::DVec3, prelude::*};
 use fmc_protocol::messages;
@@ -8,7 +8,6 @@ use crate::{
     database::Database,
     networking::Server,
     physics::Collider,
-    players::Player,
     transform::{GlobalTransform, Transform, TransformSystems},
     visibility::{EntityMap, Observers, Visibility, VisibilitySystems},
     world::{ChunkSubscriptionEvent, ChunkSubscriptions, chunk::ChunkPosition},
@@ -36,6 +35,9 @@ impl Plugin for ModelPlugin {
                     (send_models, send_models_on_chunk_subscription)
                         .before(send_animations)
                         .after(TransformSystems::Propagate),
+                    send_bones
+                        .after(send_models)
+                        .after(send_models_on_chunk_subscription),
                 )
                     .in_set(ModelSystems)
                     .after(VisibilitySystems),
@@ -216,7 +218,8 @@ pub(crate) fn load_models(mut commands: Commands, database: Res<Database>) {
     Transform,
     ChunkPosition,
     Observers,
-    ModelColor
+    ModelColor,
+    ModelBones
 )]
 pub enum Model {
     Asset(ModelAssetId),
@@ -279,6 +282,74 @@ impl Default for ModelColor {
         Self {
             layers: HashMap::new(),
             sent: Vec4::ONE,
+        }
+    }
+}
+
+/// Visibility and transform overrides for the bones of a model. Bones are identified by their
+/// index, see [ModelConfig::bones].
+#[derive(Component, Default)]
+pub struct ModelBones {
+    bones: HashMap<usize, Bone>,
+    changed: HashSet<usize>,
+}
+
+impl ModelBones {
+    pub fn visibility(&self, bone: usize) -> bool {
+        self.bones.get(&bone).is_none_or(|bone| bone.visible)
+    }
+
+    pub fn set_visibility(&mut self, bone: usize, visible: bool) {
+        self.get_or_insert(bone).visible = visible;
+        self.changed.insert(bone);
+    }
+
+    pub fn transform(&self, bone: usize) -> Option<&Transform> {
+        self.bones.get(&bone)?.transform.as_ref()
+    }
+
+    pub fn set_transform(&mut self, bone: usize, transform: Transform) {
+        self.get_or_insert(bone).transform = Some(transform);
+        self.changed.insert(bone);
+    }
+
+    fn get_or_insert(&mut self, bone: usize) -> &mut Bone {
+        self.bones.entry(bone).or_insert_with(|| Bone {
+            index: bone,
+            visible: true,
+            transform: None,
+        })
+    }
+
+    fn clear(&mut self) {
+        self.bones.clear();
+        self.changed.clear();
+    }
+
+    fn has_changes(&self) -> bool {
+        !self.changed.is_empty()
+    }
+}
+
+struct Bone {
+    index: usize,
+    visible: bool,
+    transform: Option<Transform>,
+}
+
+impl Bone {
+    fn to_message(&self, model_id: u32) -> messages::ModelBone {
+        messages::ModelBone {
+            model_id,
+            bone: self.index,
+            visible: self.visible,
+            transform: self.transform.as_ref().map(|transform| {
+                (
+                    transform.translation.as_vec3(),
+                    transform.rotation.as_quat(),
+                    transform.scale.as_vec3(),
+                )
+            }),
         }
     }
 }
@@ -452,9 +523,8 @@ fn send_model_transform(
 
         net.send_many(
             subs,
-            messages::ModelUpdateTransform {
+            messages::ModelTransform {
                 model_id: entity.index_u32(),
-                bone: None,
                 position: transform.translation,
                 rotation: transform.rotation.as_quat(),
                 scale: transform.scale.as_vec3(),
@@ -507,6 +577,7 @@ fn send_models(
             &Visibility,
             &Observers,
             &ModelColor,
+            &ModelBones,
             Option<&BoneAttachment>,
             &Transform,
             &GlobalTransform,
@@ -521,6 +592,7 @@ fn send_models(
         visibility,
         observers,
         color,
+        bones,
         maybe_bone,
         transform,
         global_transform,
@@ -589,6 +661,10 @@ fn send_models(
                     },
                 );
             }
+
+            for bone in bones.bones.values() {
+                net.send_many(observers.filter(subs), bone.to_message(entity.index_u32()));
+            }
         } else {
             net.send_many(
                 observers.filter(subs),
@@ -608,6 +684,7 @@ fn send_models_on_chunk_subscription(
         &Model,
         &Observers,
         &AnimationPlayer,
+        &ModelBones,
         &Transform,
         &Visibility,
         Option<&BoneAttachment>,
@@ -621,6 +698,7 @@ fn send_models_on_chunk_subscription(
                 model,
                 observers,
                 animation_player,
+                bones,
                 transform,
                 visibility,
                 maybe_bone,
@@ -694,6 +772,55 @@ fn send_models_on_chunk_subscription(
                     },
                 );
             }
+
+            for bone in bones.bones.values() {
+                net.send_one(chunk_sub.player_entity, bone.to_message(entity.index_u32()));
+            }
+        }
+    }
+}
+
+fn send_bones(
+    net: Res<Server>,
+    chunk_subscriptions: Res<ChunkSubscriptions>,
+    mut model_query: Query<
+        (
+            Entity,
+            &Model,
+            &mut ModelBones,
+            &Visibility,
+            &Observers,
+            &GlobalTransform,
+        ),
+        Changed<ModelBones>,
+    >,
+) {
+    for (entity, model, bones, visibility, observers, global_transform) in model_query.iter_mut() {
+        if !bones.has_changes() || !visibility.is_visible() {
+            continue;
+        }
+
+        let bones = bones.into_inner();
+
+        if matches!(model, Model::Custom { .. }) {
+            warn!("Tried to set the bones of a custom model, custom models don't have bones.");
+            bones.clear();
+            continue;
+        }
+
+        let chunk_position = ChunkPosition::from(global_transform.translation());
+        let Some(subs) = chunk_subscriptions.get_subscribers(&chunk_position) else {
+            bones.changed.clear();
+            continue;
+        };
+
+        let model_id = entity.index_u32();
+
+        for bone_index in bones.changed.drain() {
+            let Some(bone) = bones.bones.get(&bone_index) else {
+                continue;
+            };
+            net.send_many(observers.filter(subs), bone.to_message(model_id));
         }
     }
 }

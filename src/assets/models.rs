@@ -6,6 +6,7 @@ use bevy::{
     camera::primitives::{Aabb, MeshAabb},
     gltf::{Gltf, GltfMesh, GltfNode},
     math::Vec3A,
+    mesh::{VertexAttributeValues, skinning::SkinnedMesh},
     platform::collections::HashMap,
     prelude::*,
     render::render_resource::PrimitiveTopology,
@@ -713,6 +714,7 @@ fn on_gltf_load(
     gltf_meshes: Res<Assets<GltfMesh>>,
     gltf_nodes: Res<Assets<GltfNode>>,
     meshes: Res<Assets<Mesh>>,
+    mut world_assets: ResMut<Assets<WorldAsset>>,
     asset_server: Res<AssetServer>,
     mut asset_events: MessageReader<AssetEvent<Gltf>>,
 ) {
@@ -787,6 +789,49 @@ fn on_gltf_load(
         }
 
         model.aabb = Aabb::from_min_max(min.into(), max.into());
+
+        for scene in gltf.scenes.iter() {
+            if let Some(mut world_asset) = world_assets.get_mut(scene) {
+                parent_primitives_to_bones(&mut world_asset.world, &meshes);
+            }
+        }
+    }
+}
+
+// TODO: I don't think this is actually safe to do. I think there will be problems if a bone affects
+// multiple primitives, but we have one bone => one mesh, so it's fine for now seeing as gltf is a
+// stopgap.
+//
+// Since models are gltf all the mesh primitives are stored a children of the root entity. In order
+// to be able to set the visibility of individual bones, they need to be the child of the bone they
+// belong to.
+fn parent_primitives_to_bones(world: &mut World, meshes: &Assets<Mesh>) {
+    let mut query = world.query::<(Entity, &Mesh3d, &SkinnedMesh)>();
+    let pairs: Vec<(Entity, Entity)> = query
+        .iter(world)
+        .filter_map(|(entity, mesh_handle, skinned_mesh)| {
+            let mesh = meshes.get(&mesh_handle.0)?;
+            let first_vertex = mesh.indices()?.iter().next()?;
+            let Some(VertexAttributeValues::Uint16x4(joint_indices)) =
+                mesh.attribute(Mesh::ATTRIBUTE_JOINT_INDEX)
+            else {
+                return None;
+            };
+            let Some(VertexAttributeValues::Float32x4(joint_weights)) =
+                mesh.attribute(Mesh::ATTRIBUTE_JOINT_WEIGHT)
+            else {
+                return None;
+            };
+            let joints = joint_indices.get(first_vertex)?;
+            let weights = joint_weights.get(first_vertex)?;
+            let slot = (0..4).max_by(|a, b| weights[*a].total_cmp(&weights[*b]))?;
+            let bone = *skinned_mesh.joints.get(joints[slot] as usize)?;
+            Some((entity, bone))
+        })
+        .collect();
+
+    for (primitive, bone) in pairs {
+        world.entity_mut(bone).add_child(primitive);
     }
 }
 

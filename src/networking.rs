@@ -39,7 +39,8 @@ impl Plugin for ClientPlugin {
             .add_message::<messages::DeleteModel>()
             .add_message::<messages::ModelPlayAnimation>()
             .add_message::<messages::ModelUpdateAsset>()
-            .add_message::<messages::ModelUpdateTransform>()
+            .add_message::<messages::ModelTransform>()
+            .add_message::<messages::ModelBone>()
             .add_message::<messages::ModelColor>()
             .add_message::<messages::SpawnCustomModel>()
             .add_message::<messages::PlayerPosition>()
@@ -532,7 +533,8 @@ struct MessageWriters<'w> {
     delete_model: MessageWriter<'w, messages::DeleteModel>,
     model_play_animation: MessageWriter<'w, messages::ModelPlayAnimation>,
     model_update_asset: MessageWriter<'w, messages::ModelUpdateAsset>,
-    model_update_transform: MessageWriter<'w, messages::ModelUpdateTransform>,
+    model_transform: MessageWriter<'w, messages::ModelTransform>,
+    model_bone: MessageWriter<'w, messages::ModelBone>,
     spawn_custom_model: MessageWriter<'w, messages::SpawnCustomModel>,
     model_color: MessageWriter<'w, messages::ModelColor>,
     player_position: MessageWriter<'w, messages::PlayerPosition>,
@@ -587,7 +589,8 @@ fn read_messages(net: ResMut<NetworkClient>, mut message_writers: MessageWriters
             DeleteModel => receive!(delete_model),
             ModelPlayAnimation => receive!(model_play_animation),
             ModelUpdateAsset => receive!(model_update_asset),
-            ModelUpdateTransform => receive!(model_update_transform),
+            ModelTransform => receive!(model_transform),
+            ModelBone => receive!(model_bone),
             SpawnCustomModel => receive!(spawn_custom_model),
             ModelColor => receive!(model_color),
             PlayerPosition => receive!(player_position),

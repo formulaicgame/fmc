@@ -31,7 +31,7 @@ pub enum MessageType {
     DeleteModel,
     ModelPlayAnimation,
     ModelUpdateAsset,
-    ModelUpdateTransform,
+    ModelTransform,
     ModelColor,
     SpawnCustomModel,
     LeftClick,
@@ -48,6 +48,7 @@ pub enum MessageType {
     DeleteParticleEmitter,
     Plugin,
     PluginData,
+    ModelBone,
     // XXX: Always keep this at the bottom, occupies highest discriminant spot, so that when you
     // deserialize a MessageType, you can know that only values below 'MessageType::MAX as u8' are
     // valid.

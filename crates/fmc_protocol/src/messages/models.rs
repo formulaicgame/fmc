@@ -83,11 +83,9 @@ pub struct ModelUpdateAsset {
 /// Update the transform of a model.
 #[cfg_attr(feature = "bevy", derive(Message))]
 #[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
-pub struct ModelUpdateTransform {
+pub struct ModelTransform {
     /// Id of the model
     pub model_id: u32,
-    /// The bone the transform should be applied to. If None it will transform the entire model.
-    pub bone: Option<usize>,
     /// Position update
     pub position: DVec3,
     /// Rotation update
@@ -111,6 +109,20 @@ pub struct ModelPlayAnimation {
     /// Replace an old animation with this one,
     /// (animation_index, transition_time)
     pub transition: Option<(u32, f32)>,
+}
+
+/// Update the state of one of a model's bones
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
+pub struct ModelBone {
+    /// Id of the model
+    pub model_id: u32,
+    /// Index of the bone
+    pub bone: usize,
+    /// If true the bone is visible, if false it is hidden
+    pub visible: bool,
+    /// Local transform of the bone, None leaves it unchanged
+    pub transform: Option<(Vec3, Quat, Vec3)>,
 }
 
 /// Change the base color of a model's material

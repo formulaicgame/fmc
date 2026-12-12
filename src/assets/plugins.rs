@@ -1076,13 +1076,7 @@ impl wit::PluginImports for WasmState {
         transform.translation = position.into();
     }
 
-    fn play_sound(
-        &mut self,
-        sound: String,
-        position: Option<wit::Vec3>,
-        volume: f32,
-        speed: f32,
-    ) {
+    fn play_sound(&mut self, sound: String, position: Option<wit::Vec3>, volume: f32, speed: f32) {
         let world = self.world();
         let source = world
             .resource::<AssetServer>()

@@ -40,7 +40,8 @@ impl Plugin for ModelPlugin {
                     handle_custom_models,
                     update_model_asset,
                     //render_aabb,
-                    handle_transform_updates,
+                    handle_model_transforms,
+                    handle_model_bones,
                     handle_model_color,
                     interpolation,
                     //advance_transitions,
@@ -673,50 +674,92 @@ struct TransformInterpolator {
     entities: HashMap<Entity, Interpolation>,
 }
 
-fn handle_transform_updates(
+fn handle_model_transforms(
     model_entities: Res<ModelEntities>,
-    mut transform_updates: MessageReader<messages::ModelUpdateTransform>,
-    mut model_query: Query<(&mut TransformInterpolator, &Bones), With<Model>>,
+    mut transform_updates: MessageReader<messages::ModelTransform>,
+    mut model_query: Query<&mut TransformInterpolator, With<Model>>,
 ) {
     for transform_update in transform_updates.read() {
-        if let Some(model_entity) = model_entities.get_entity(&transform_update.model_id) {
-            // TODO: I don't think this should continue, server should not send model same tick it sends
-            // transform updates. But there is 1-frame delay for model entity spawn for command
-            // application. Should be disconnect I think, if bevy ever gets immediate command
-            // application.
-            let (mut interpolator, bones) = match model_query.get_mut(model_entity) {
-                Ok(m) => m,
-                Err(_) => continue,
-            };
+        let Some(model_entity) = model_entities.get_entity(&transform_update.model_id) else {
+            continue;
+        };
 
-            if let Some(bone_id) = transform_update.bone {
-                let Some(bone_entity) = bones.get(&bone_id) else {
-                    warn!("Server tried to set the transform of a bone that doesn't exist.");
-                    continue;
-                };
+        let Ok(mut interpolator) = model_query.get_mut(model_entity) else {
+            continue;
+        };
 
-                interpolator.entities.insert(
-                    *bone_entity,
-                    Interpolation {
-                        progress: 0.0,
-                        translation: transform_update.position,
-                        rotation: transform_update.rotation,
-                        scale: transform_update.scale,
-                    },
-                );
-            } else {
-                interpolator.entities.insert(
-                    model_entity,
-                    Interpolation {
-                        progress: 0.0,
-                        translation: transform_update.position,
-                        rotation: transform_update.rotation,
-                        scale: transform_update.scale,
-                    },
-                );
-            }
-        }
+        interpolator.entities.insert(
+            model_entity,
+            Interpolation {
+                progress: 0.0,
+                translation: transform_update.position,
+                rotation: transform_update.rotation,
+                scale: transform_update.scale,
+            },
+        );
     }
+}
+
+fn handle_model_bones(
+    time: Res<Time>,
+    model_entities: Res<ModelEntities>,
+    mut deleted_models: MessageReader<messages::DeleteModel>,
+    mut bone_updates: MessageReader<messages::ModelBone>,
+    mut model_query: Query<(&mut TransformInterpolator, &Bones), With<Model>>,
+    mut visibility_query: Query<&mut Visibility>,
+    mut pending: Local<Vec<(Timer, messages::ModelBone)>>,
+) {
+    for deleted_model in deleted_models.read() {
+        pending.retain(|(_, update)| update.model_id != deleted_model.model_id);
+    }
+
+    pending.extend(
+        bone_updates
+            .read()
+            .map(|update| (Timer::from_seconds(5.0, TimerMode::Once), update.clone())),
+    );
+
+    pending.retain_mut(|(timer, update)| {
+        if timer.tick(time.delta()).just_finished() {
+            warn!("Failed to apply bone update, the model never finished loading");
+            return false;
+        }
+
+        let Some(model_entity) = model_entities.get_entity(&update.model_id) else {
+            return true;
+        };
+
+        let Ok((mut interpolator, bones)) = model_query.get_mut(model_entity) else {
+            return true;
+        };
+
+        let Some(bone_entity) = bones.get(&update.bone).copied() else {
+            warn!("Server tried to update a bone that doesn't exist.");
+            return false;
+        };
+
+        if let Ok(mut visibility) = visibility_query.get_mut(bone_entity) {
+            *visibility = if update.visible {
+                Visibility::Inherited
+            } else {
+                Visibility::Hidden
+            };
+        }
+
+        if let Some((position, rotation, scale)) = update.transform {
+            interpolator.entities.insert(
+                bone_entity,
+                Interpolation {
+                    progress: 0.0,
+                    translation: position.as_dvec3(),
+                    rotation,
+                    scale,
+                },
+            );
+        }
+
+        false
+    });
 }
 
 fn interpolation(
