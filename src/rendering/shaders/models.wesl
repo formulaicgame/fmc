@@ -211,15 +211,13 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 @if(VERTEX_COLORS)
     output_color = output_color * in.color;
 
-    // TODO: The 1.2 is a scaling factor to make it look bright enough, idk if it's the models
-    // themselves or something else in the shader that makes them darker than they should be.
     let light = get_light(
         light_texture,
         light_texture_sampler,
         origin,
         in.world_position.xyz,
         normalize(in.world_normal),
-    ) * 1.2;
+    );
 
     output_color = vec4(output_color.rgb * light, output_color.a);
     
