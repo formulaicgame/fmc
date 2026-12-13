@@ -208,7 +208,7 @@ fn find_target(
             ..default()
         };
 
-        let mut distance_to_solid_block = f64::MAX;
+        let mut ray_stop_distance = f64::MAX;
 
         let mut raycast = world_map.raycast(&camera_transform, BLOCK_HIT_DISTANCE);
         'outer: while let Some(block_id) = raycast.next_block() {
@@ -245,8 +245,6 @@ fn find_target(
                     .map(|chunk| chunk.block_entities.get(&block_index).cloned())
                     .flatten();
 
-                distance_to_solid_block = distance;
-
                 targets.push(Target::Block {
                     block_position,
                     block_id,
@@ -256,6 +254,7 @@ fn find_target(
                 });
 
                 if block_config.is_solid() {
+                    ray_stop_distance = distance;
                     break 'outer;
                 }
             }
@@ -282,7 +281,7 @@ fn find_target(
                         &model_transform.compute_transform(),
                         &camera_transform,
                         true,
-                    ) && distance < distance_to_solid_block
+                    ) && distance < ray_stop_distance
                         && distance < BLOCK_HIT_DISTANCE
                     {
                         targets.push(Target::Block {
@@ -292,7 +291,7 @@ fn find_target(
                             distance,
                             entity: Some(entity),
                         });
-                        distance_to_solid_block = distance;
+                        ray_stop_distance = distance;
                     }
                 } else if let Some(collider) = maybe_collider {
                     if let Some((distance, face)) = collider.ray_intersection(
@@ -300,13 +299,14 @@ fn find_target(
                         &camera_transform,
                         true,
                     ) && distance < ENTITY_HIT_DISTANCE
-                        && distance < distance_to_solid_block
+                        && distance < ray_stop_distance
                     {
                         targets.push(Target::Entity {
                             distance,
                             face,
                             entity,
-                        })
+                        });
+                        ray_stop_distance = distance;
                     };
                 } else {
                     continue;
@@ -317,7 +317,7 @@ fn find_target(
         // Because the order in which things are added is arbitrary some targets might sneak in
         // that are past the block distance. For example we might add a static block first that is
         // actually occluded by a model block, but we only search for those later.
-        targets.retain(|t| t.distance() <= distance_to_solid_block);
+        targets.retain(|t| t.distance() <= ray_stop_distance);
         targets.sort_unstable_by(|a, b| a.distance().partial_cmp(&b.distance()).unwrap());
     }
 }
