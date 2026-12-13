@@ -1,7 +1,7 @@
 use bevy::{audio::Volume, math::DVec3, prelude::*};
 use fmc_protocol::messages;
 
-use crate::{game_state::GameState, settings::Settings, world::Origin};
+use crate::{game_state::GameState, settings::Settings, world::{MovesWithOrigin, Origin}};
 
 pub const AUDIO_PATH: &str = "server_assets/active/audio/";
 
@@ -31,6 +31,7 @@ fn play_sounds(
                 .with_spatial(sound.position.is_some())
                 .with_speed(sound.speed)
                 .with_volume(Volume::Linear(sound.volume.clamp(0.0, 1.0))),
+            MovesWithOrigin,
         ));
     }
 }
