@@ -3148,6 +3148,7 @@ dependencies = [
  "bevy",
  "bincode",
  "bitflags 2.13.2",
+ "bytemuck",
  "clap",
  "crossbeam-channel",
  "dirs",

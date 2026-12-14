@@ -1,7 +1,11 @@
 use bevy::{audio::Volume, math::DVec3, prelude::*};
 use fmc_protocol::messages;
 
-use crate::{game_state::GameState, settings::Settings, world::{MovesWithOrigin, Origin}};
+use crate::{
+    game_state::GameState,
+    settings::Settings,
+    world::{MovesWithOrigin, Origin},
+};
 
 pub const AUDIO_PATH: &str = "server_assets/active/audio/";
 

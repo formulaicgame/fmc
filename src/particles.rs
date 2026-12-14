@@ -2,9 +2,11 @@ use std::{collections::HashMap, time::Duration};
 
 use bevy::{
     camera::primitives::Aabb,
+    ecs::system::SystemParam,
     math::{DVec3, Vec3A},
     mesh::MeshTag,
     prelude::*,
+    render::storage::ShaderBuffer,
 };
 use fmc_protocol::messages;
 use smallvec::SmallVec;
@@ -22,15 +24,24 @@ use crate::{
     },
 };
 
-const EMITTER_DISTANCE: i32 = 2;
+const EMITTER_MAX_CHUNK_DISTANCE: i32 = 2;
+
+const BILLBOARD_VERTICAL: u32 = 1;
+const UNLIT: u32 = 4;
 
 pub struct ParticlePlugin;
 impl Plugin for ParticlePlugin {
     fn build(&self, app: &mut App) {
         app.init_resource::<BlockParticleEmitters>()
             .init_resource::<ServerParticleEmitters>()
-            .init_resource::<ManagedParticles>()
+            .init_resource::<ServerParticles>()
+            .init_resource::<ParticleRendering>()
+            .add_observer(free_instance_slot)
             .add_systems(OnEnter(GameState::Launcher), cleanup)
+            .add_systems(
+                PostUpdate,
+                upload_instances.run_if(resource_changed::<ParticleRendering>),
+            )
             .add_systems(
                 FixedUpdate,
                 simulate_particle_physics.run_if(in_state(GameState::Playing)),
@@ -43,7 +54,7 @@ impl Plugin for ParticlePlugin {
                     (
                         (load_block_emitters, unload_block_emitters).chain(),
                         (handle_server_emitters, unload_server_emitters).chain(),
-                        emit_from_emitters,
+                        spawn_from_emitters,
                     )
                         .chain(),
                     despawn_particles,
@@ -55,28 +66,239 @@ impl Plugin for ParticlePlugin {
 
 #[derive(Component)]
 struct Particle {
-    lifetime: Timer,
+    slot: u32,
+    lifetime: Option<Timer>,
+}
+
+#[derive(Component)]
+struct ParticlePhysics {
     acceleration: Vec3,
     collision: bool,
     friction: Vec3,
 }
 
-impl Particle {
-    fn new(lifetime: f32, acceleration: Vec3, collision: bool, friction: Vec3) -> Self {
+#[repr(C)]
+#[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
+struct ParticleInstance {
+    color: Vec4,
+    velocity: Vec3,
+    spawn_time: f32,
+    offset: Vec3,
+    lifetime: f32,
+    uv_offset: Vec2,
+    uv_scale: f32,
+    animation_duration: f32,
+    flags: u32,
+    _pad: [u32; 3],
+}
+
+impl ParticleInstance {
+    fn flags(vertical_billboard: bool, unlit: bool) -> u32 {
+        let mut flags = 0;
+        if vertical_billboard {
+            flags |= BILLBOARD_VERTICAL;
+        }
+        if unlit {
+            flags |= UNLIT;
+        }
+        flags
+    }
+}
+
+#[derive(Resource)]
+struct ParticleRendering {
+    instances: Vec<ParticleInstance>,
+    free_slots: Vec<u32>,
+    buffer: Handle<ShaderBuffer>,
+    mesh: Handle<Mesh>,
+    materials: HashMap<AssetId<Image>, Handle<ParticleMaterial>>,
+}
+
+impl FromWorld for ParticleRendering {
+    fn from_world(world: &mut World) -> Self {
+        let asset_server = world.resource::<AssetServer>();
         Self {
-            lifetime: Timer::new(Duration::from_secs_f32(lifetime), TimerMode::Once),
-            acceleration,
-            collision,
-            friction,
+            instances: Vec::new(),
+            free_slots: Vec::new(),
+            buffer: asset_server.add(ShaderBuffer::from(vec![ParticleInstance::default()])),
+            mesh: asset_server.add(Rectangle::from_length(1.0).mesh().build()),
+            materials: HashMap::new(),
+        }
+    }
+}
+
+impl ParticleRendering {
+    fn insert(&mut self, instance: ParticleInstance) -> u32 {
+        match self.free_slots.pop() {
+            Some(slot) => {
+                self.instances[slot as usize] = instance;
+                slot
+            }
+            None => {
+                self.instances.push(instance);
+                self.instances.len() as u32 - 1
+            }
+        }
+    }
+}
+
+fn free_instance_slot(
+    remove: On<Remove<Particle>>,
+    particles: Query<&Particle>,
+    mut rendering: ResMut<ParticleRendering>,
+) {
+    if let Ok(particle) = particles.get(remove.entity) {
+        rendering
+            .bypass_change_detection()
+            .free_slots
+            .push(particle.slot);
+    }
+}
+
+fn upload_instances(rendering: Res<ParticleRendering>, mut buffers: ResMut<Assets<ShaderBuffer>>) {
+    if rendering.instances.is_empty() {
+        return;
+    }
+
+    let Some(mut buffer) = buffers.get_mut(&rendering.buffer) else {
+        return;
+    };
+
+    buffer.clear();
+    buffer.extend_from_slice(&rendering.instances);
+}
+
+#[derive(SystemParam)]
+struct ParticleSpawner<'w, 's> {
+    commands: Commands<'w, 's>,
+    time: Res<'w, Time>,
+    origin: Res<'w, Origin>,
+    asset_server: Res<'w, AssetServer>,
+    images: Res<'w, Assets<Image>>,
+    rendering: ResMut<'w, ParticleRendering>,
+}
+
+impl ParticleSpawner<'_, '_> {
+    fn material(&mut self, texture: &Handle<Image>) -> Handle<ParticleMaterial> {
+        if let Some(material) = self.rendering.materials.get(&texture.id()) {
+            return material.clone();
+        }
+
+        let material = self.asset_server.add(ParticleMaterial {
+            texture: texture.clone(),
+            light_texture: LIGHT_TEXTURE,
+            instances: self.rendering.buffer.clone(),
+            origin: self.origin.as_ivec3(),
+        });
+        self.rendering
+            .materials
+            .insert(texture.id(), material.clone());
+        material
+    }
+
+    fn particle_components(
+        &mut self,
+        material: Handle<ParticleMaterial>,
+        instance: ParticleInstance,
+        lifetime: Option<f32>,
+    ) -> (Particle, Mesh3d, MeshMaterial3d<ParticleMaterial>, MeshTag) {
+        let slot = self.rendering.insert(instance);
+        (
+            Particle {
+                slot,
+                lifetime: lifetime
+                    .map(|lifetime| Timer::new(Duration::from_secs_f32(lifetime), TimerMode::Once)),
+            },
+            Mesh3d(self.rendering.mesh.clone()),
+            MeshMaterial3d(material),
+            MeshTag::new(slot),
+        )
+    }
+
+    fn spawn_effect(
+        &mut self,
+        rng: &mut utils::Rng,
+        effect: &ParticleEffect,
+        texture: &Handle<Image>,
+        color: Vec4,
+        position: Vec3,
+        rotation: Quat,
+        effect_scale: Vec3,
+    ) {
+        let material = self.material(texture);
+        let spawn_time = self.time.elapsed_secs_wrapped();
+        let flags = ParticleInstance::flags(effect.vertical_billboard, effect.unlit);
+        let texture_width = self
+            .images
+            .get(texture)
+            .map(|image| image.width())
+            .unwrap_or(1);
+
+        for _ in 0..effect.count {
+            let local_position = effect.position(rng);
+            let local_velocity = effect.velocity(rng, local_position);
+            let translation = position + rotation * local_position;
+            let velocity = rotation * local_velocity;
+
+            let (min, max) = (effect.size_range[0], effect.size_range[1]);
+            let scale = Vec3::splat(min + (max - min) * rng.next_f32()) * effect_scale;
+
+            let [min_lifetime, max_lifetime] = effect.lifetime;
+            let lifetime = min_lifetime + (max_lifetime - min_lifetime) * rng.next_f32();
+
+            let (uv_offset, uv_scale) = match effect.random_uv {
+                Some(range) if range.y != 0 => {
+                    let size_choices = range.y.saturating_sub(range.x) + 1;
+                    let pixel_size = range.x + (rng.next_f32() * size_choices as f32) as u32;
+                    let max_offset = texture_width.saturating_sub(pixel_size) as f32;
+                    let offset = Vec2::new(
+                        (rng.next_f32() * max_offset).floor(),
+                        (rng.next_f32() * max_offset).floor(),
+                    );
+                    (
+                        offset / texture_width as f32,
+                        pixel_size as f32 / texture_width as f32,
+                    )
+                }
+                _ => (Vec2::ZERO, 1.0),
+            };
+
+            let particle = self.particle_components(
+                material.clone(),
+                ParticleInstance {
+                    color,
+                    spawn_time,
+                    lifetime,
+                    uv_offset,
+                    uv_scale,
+                    animation_duration: effect.animation_duration.unwrap_or(0.0),
+                    flags,
+                    ..default()
+                },
+                Some(lifetime),
+            );
+
+            self.commands.spawn((
+                particle,
+                ParticlePhysics {
+                    acceleration: effect.acceleration,
+                    collision: effect.collision,
+                    friction: effect.friction,
+                },
+                Velocity(velocity),
+                Transform {
+                    translation,
+                    scale,
+                    ..default()
+                },
+                MovesWithOrigin,
+            ));
         }
     }
 }
 
 fn handle_effects_from_server(
-    mut commands: Commands,
-    time: Res<Time>,
-    origin: Res<Origin>,
-    asset_server: Res<AssetServer>,
+    mut spawner: ParticleSpawner,
     particle_effects: Res<ParticleEffects>,
     particle_textures: Res<ParticleTextures>,
     mut new_effects: MessageReader<messages::ParticleEffect>,
@@ -88,7 +310,7 @@ fn handle_effects_from_server(
             continue;
         };
 
-        let Some(texture) = particle_textures.get(&event.texture).cloned() else {
+        let Some(texture) = particle_textures.get(&event.texture) else {
             warn!(
                 "Received invalid particle texture, no texture at: {}",
                 event.texture
@@ -96,16 +318,13 @@ fn handle_effects_from_server(
             continue;
         };
 
-        spawn_effect(
-            &mut commands,
-            &asset_server,
+        let position = spawner.origin.to_local(event.position);
+        spawner.spawn_effect(
             &mut rng,
             effect,
             texture,
             event.color,
-            time.elapsed_secs_wrapped(),
-            origin.as_ivec3(),
-            origin.to_local(event.position),
+            position,
             event.rotation,
             event.scale,
         );
@@ -113,31 +332,28 @@ fn handle_effects_from_server(
 }
 
 #[derive(Resource, Default, Deref, DerefMut)]
-struct ManagedParticles(HashMap<u32, Entity>);
+struct ServerParticles(HashMap<u32, Entity>);
 
 fn handle_particles_from_server(
-    mut commands: Commands,
-    time: Res<Time>,
-    origin: Res<Origin>,
-    asset_server: Res<AssetServer>,
+    mut spawner: ParticleSpawner,
     particle_textures: Res<ParticleTextures>,
     model_entities: Res<ModelEntities>,
-    mut managed_particles: ResMut<ManagedParticles>,
+    mut managed_particles: ResMut<ServerParticles>,
     mut deleted_particles: MessageReader<messages::DeleteParticle>,
     mut new_particles: MessageReader<messages::Particle>,
 ) {
     for deleted_particle in deleted_particles.read() {
         if let Some(entity) = managed_particles.remove(&deleted_particle.id) {
-            commands.entity(entity).try_despawn();
+            spawner.commands.entity(entity).try_despawn();
         }
     }
 
     for particle in new_particles.read() {
         if let Some(entity) = managed_particles.remove(&particle.id) {
-            commands.entity(entity).try_despawn();
+            spawner.commands.entity(entity).try_despawn();
         }
 
-        let Some(texture) = particle_textures.get(&particle.texture).cloned() else {
+        let Some(texture) = particle_textures.get(&particle.texture) else {
             warn!(
                 "Received invalid particle texture, no texture at: {}",
                 particle.texture
@@ -156,33 +372,32 @@ fn handle_particles_from_server(
                     continue;
                 }
             },
-            None => (origin.to_local(particle.position), Vec3::ZERO, None),
+            None => (spawner.origin.to_local(particle.position), Vec3::ZERO, None),
         };
 
-        let material = asset_server.add(ParticleMaterial {
-            texture,
-            base_color: Srgba::from_vec4(particle.color),
-            lifetime: Vec2::ZERO,
-            animation_duration: particle.animation_duration.unwrap_or(0.0),
-            vertical_billboard: particle.vertical_billboard as u32,
-            unlit: particle.unlit as u32,
-            random_uv: UVec2::ZERO,
-            spawn_time: time.elapsed_secs_wrapped(),
-            light_texture: LIGHT_TEXTURE,
-            origin: origin.as_ivec3(),
-        });
+        let material = spawner.material(texture);
+        let spawn_time = spawner.time.elapsed_secs_wrapped();
+        let components = spawner.particle_components(
+            material,
+            ParticleInstance {
+                color: particle.color,
+                spawn_time,
+                offset,
+                uv_scale: 1.0,
+                animation_duration: particle.animation_duration.unwrap_or(0.0),
+                flags: ParticleInstance::flags(particle.vertical_billboard, particle.unlit),
+                ..default()
+            },
+            None,
+        );
 
-        let mut mesh = Rectangle::from_length(1.0).mesh().build();
-        mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![offset.to_array(); 4]);
-
-        let mut entity_commands = commands.spawn((
+        let mut entity_commands = spawner.commands.spawn((
             Transform {
                 translation,
                 scale: particle.scale,
                 ..default()
             },
-            Mesh3d(asset_server.add(mesh)),
-            MeshMaterial3d(material),
+            components,
         ));
 
         match parent {
@@ -195,80 +410,6 @@ fn handle_particles_from_server(
         }
 
         managed_particles.insert(particle.id, entity_commands.id());
-    }
-}
-
-fn spawn_effect(
-    commands: &mut Commands,
-    asset_server: &AssetServer,
-    rng: &mut utils::Rng,
-    effect: &ParticleEffect,
-    texture: Handle<Image>,
-    color: Vec4,
-    spawn_time: f32,
-    origin: IVec3,
-    position: Vec3,
-    rotation: Quat,
-    effect_scale: Vec3,
-) {
-    let material = asset_server.add(ParticleMaterial {
-        texture,
-        base_color: Srgba::from_vec4(color),
-        lifetime: Vec2::from_array(effect.lifetime),
-        animation_duration: effect.animation_duration.unwrap_or(0.0),
-        vertical_billboard: effect.vertical_billboard as u32,
-        unlit: effect.unlit as u32,
-        random_uv: effect.random_uv.unwrap_or_default(),
-        spawn_time,
-        light_texture: LIGHT_TEXTURE,
-        origin,
-    });
-
-    let mut mesh = Rectangle::from_length(0.5).mesh().build();
-    mesh.insert_attribute(Mesh::ATTRIBUTE_NORMAL, vec![[0.0; 3]; 4]);
-    let mesh = asset_server.add(mesh);
-
-    for _ in 0..effect.count {
-        let local_position = effect.position(rng);
-        let local_velocity = effect.velocity(rng, local_position);
-        let translation = position + rotation * local_position;
-        let velocity = rotation * local_velocity;
-
-        let (min, max) = (effect.size_range[0], effect.size_range[1]);
-        let scale = Vec3::splat(min + (max - min) * rng.next_f32()) * effect_scale;
-
-        // Same as from bevy_pbr::utils
-        // The lifetime needs to match in the shader in order to have the correct
-        // animation length.
-        fn rand(mut seed: u32) -> f32 {
-            seed = seed.wrapping_mul(747796405).wrapping_add(2891336453);
-            let word = ((seed >> ((seed >> 28) + 4)) ^ seed).wrapping_mul(277803737);
-            return ((word >> 22) ^ word) as f32 * f32::from_bits(0x2f800004);
-        }
-        let seed = rng.next_u32() >> 16;
-        let particle_lifetime =
-            effect.lifetime[0] + (effect.lifetime[1] - effect.lifetime[0]) * rand(seed);
-
-        let mesh_tag = MeshTag::new(seed);
-
-        commands.spawn((
-            Particle::new(
-                particle_lifetime,
-                effect.acceleration,
-                effect.collision,
-                effect.friction,
-            ),
-            Velocity(velocity),
-            Transform {
-                translation,
-                scale,
-                ..default()
-            },
-            Mesh3d(mesh.clone()),
-            MeshMaterial3d(material.clone()),
-            mesh_tag,
-            MovesWithOrigin,
-        ));
     }
 }
 
@@ -318,11 +459,13 @@ impl ParticleEmitter {
 fn cleanup(
     mut block_emitters: ResMut<BlockParticleEmitters>,
     mut server_emitters: ResMut<ServerParticleEmitters>,
-    mut managed_particles: ResMut<ManagedParticles>,
+    mut managed_particles: ResMut<ServerParticles>,
+    mut rendering: ResMut<ParticleRendering>,
 ) {
     block_emitters.chunks.clear();
     server_emitters.clear();
     managed_particles.clear();
+    rendering.materials.clear();
 }
 
 fn load_block_emitters(
@@ -426,19 +569,19 @@ fn unload_block_emitters(world_map: Res<WorldMap>, mut emitters: ResMut<BlockPar
         .retain(|position, _| world_map.contains_chunk(position));
 }
 
-fn emit_from_emitters(
-    mut commands: Commands,
-    time: Res<Time>,
-    origin: Res<Origin>,
-    asset_server: Res<AssetServer>,
+fn spawn_from_emitters(
+    mut spawner: ParticleSpawner,
     particle_effects: Res<ParticleEffects>,
     mut block_emitters: ResMut<BlockParticleEmitters>,
     mut server_emitters: ResMut<ServerParticleEmitters>,
     mut rng: Local<utils::Rng>,
 ) {
+    let origin = *spawner.origin;
+    let delta_secs = spawner.time.delta_secs();
+
     let in_range = |chunk_position: ChunkPosition| {
         let distance = (chunk_position - origin.0).abs() / IVec3::splat(Chunk::SIZE as i32);
-        distance.max_element() <= EMITTER_DISTANCE
+        distance.max_element() <= EMITTER_MAX_CHUNK_DISTANCE
     };
 
     let block_emitters = block_emitters
@@ -452,7 +595,7 @@ fn emit_from_emitters(
         .filter(|emitter| in_range(ChunkPosition::from(emitter.position)));
 
     for emitter in block_emitters.chain(server_emitters) {
-        emitter.timer -= time.delta_secs();
+        emitter.timer -= delta_secs;
         if emitter.timer > 0.0 {
             continue;
         }
@@ -464,15 +607,11 @@ fn emit_from_emitters(
             continue;
         };
 
-        spawn_effect(
-            &mut commands,
-            &asset_server,
+        spawner.spawn_effect(
             &mut rng,
             effect,
-            emitter.texture.clone(),
+            &emitter.texture,
             emitter.color,
-            time.elapsed_secs_wrapped(),
-            origin.as_ivec3(),
             origin.to_local(emitter.position),
             emitter.rotation,
             Vec3::ONE,
@@ -546,8 +685,12 @@ fn despawn_particles(
     mut to_despawn: Query<(Entity, &mut Particle)>,
 ) {
     for (entity, mut particle) in to_despawn.iter_mut() {
-        particle.lifetime.tick(time.delta());
-        if particle.lifetime.is_finished() {
+        let Some(lifetime) = particle.lifetime.as_mut() else {
+            continue;
+        };
+
+        lifetime.tick(time.delta());
+        if lifetime.is_finished() {
             commands.entity(entity).despawn();
         }
     }
@@ -557,7 +700,7 @@ fn despawn_particles(
 struct Velocity(pub Vec3);
 
 trait AabbExt {
-    fn new_particle(transform: &Transform) -> Aabb;
+    fn new_particle(position: Vec3) -> Aabb;
 
     fn intersection(&self, other: &Aabb) -> Option<Vec3A>;
 
@@ -567,10 +710,10 @@ trait AabbExt {
 }
 
 impl AabbExt for Aabb {
-    fn new_particle(transform: &Transform) -> Self {
+    fn new_particle(position: Vec3) -> Self {
         Self {
-            center: Vec3A::from(transform.translation),
-            half_extents: Vec3A::from(transform.scale) * 0.5,
+            center: Vec3A::from(position),
+            half_extents: Vec3A::ZERO,
         }
     }
 
@@ -611,10 +754,10 @@ fn simulate_particle_physics(
     world_map: Res<WorldMap>,
     time: Res<Time>,
     blocks: Res<Blocks>,
-    mut entities: Query<(&mut Transform, &mut Velocity, &Particle)>,
+    mut entities: Query<(&mut Transform, &mut Velocity, &ParticlePhysics)>,
 ) {
-    for (mut transform, mut velocity, particle) in entities.iter_mut() {
-        velocity.0 += particle.acceleration * time.delta_secs();
+    for (mut transform, mut velocity, physics) in entities.iter_mut() {
+        velocity.0 += physics.acceleration * time.delta_secs();
 
         let delta_time = Vec3A::splat(time.delta_secs());
         let new_position = Vec3A::from(transform.translation + velocity.0 * time.delta_secs());
@@ -624,11 +767,11 @@ fn simulate_particle_physics(
             Vec3A::new(0.0, velocity.y, 0.0),
             Vec3A::new(velocity.x, 0.0, velocity.z),
         ] {
-            if !particle.collision {
+            if !physics.collision {
                 continue;
             }
 
-            let mut particle_aabb = Aabb::new_particle(&transform);
+            let mut particle_aabb = Aabb::new_particle(transform.translation);
             particle_aabb.center += directional_velocity * time.delta_secs();
 
             for block_position in particle_aabb.iter_block_positions() {
@@ -684,6 +827,6 @@ fn simulate_particle_physics(
         transform.translation = (new_position + move_back).into();
 
         let mass = 1.0;
-        velocity.0 *= Vec3::from((-particle.friction / mass * time.delta_secs()).exp());
+        velocity.0 *= Vec3::from((-physics.friction / mass * time.delta_secs()).exp());
     }
 }

@@ -28,6 +28,7 @@ ureq = "3.3.0"
 nonmax = "0.5.5"
 bitflags = "2.13.0"
 smallvec = "1.16.4"
+bytemuck = { version = "1.25.2", features = ["derive"] }
 
 [target.'cfg(windows)'.dependencies]
 junction = "2.0.0"
