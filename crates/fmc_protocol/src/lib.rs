@@ -1,7 +1,22 @@
 mod network_message;
 
-pub mod messages;
+/// Everything that happens on connection and disconnection
+mod connection;
+/// Chunk management
+mod chunk;
+/// Individual changes to blocks
+mod blocks;
+/// Things like players, the sun/skybox, arrows. Everything that is not a block.
+mod models;
+/// Changes to the player.
+mod player;
+/// User interface
+mod interfaces;
+mod audio;
+mod particles;
 pub mod plugins;
+
+pub mod messages;
 pub use network_message::{ClientBound, ServerBound};
 
 mod prelude {
