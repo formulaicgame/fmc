@@ -1,6 +1,8 @@
 pub use crate::connection::{
-    AssetRequest, AssetResponse, ClientIdentification, ClientReady, Disconnect, ServerConfig, Time,
+    AssetRequest, AssetResponse, ClientIdentification, ClientReady, Disconnect, ServerConfig,
 };
+
+pub use crate::shader::ShaderData;
 
 pub use crate::chunk::Chunk;
 
@@ -18,7 +20,7 @@ pub use crate::interfaces::GuiSetting;
 pub use crate::audio::Sound;
 
 pub use crate::particles::{
-    DeleteParticle, DeleteParticleEmitter, Particle, ParticleEffect, ParticleEmitter,
+    DeleteParticle, DeleteParticleEmitter, Particle, ParticleEffect, ParticleEmitter, ParticleWind,
 };
 
 pub use crate::plugins::{Plugin, PluginData};

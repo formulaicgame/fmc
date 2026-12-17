@@ -393,10 +393,6 @@ fn handle_chunk_loading_tasks(
         {
             commands.entity(entity).despawn();
 
-            chunk_load_event_writer.write(ChunkLoadEvent {
-                position: new_chunk_position,
-            });
-
             let Some(subscribers) = chunk_subscriptions
                 .chunk_to_subscribers
                 .get(&new_chunk_position)
@@ -406,6 +402,9 @@ fn handle_chunk_loading_tasks(
             };
 
             world_map.insert(new_chunk_position, chunk);
+            chunk_load_event_writer.write(ChunkLoadEvent {
+                position: new_chunk_position,
+            });
 
             // TODO: This is horrible, negates the benefit of doing it async, and will bottleneck.
             // Feature generation and application must be done entirely inside the generation task.

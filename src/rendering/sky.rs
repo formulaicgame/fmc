@@ -91,7 +91,7 @@ fn setup(
         });
 
     commands.insert_resource(GlobalAmbientLight {
-        color: Color::WHITE,
+        color: Color::NONE,
         brightness: 1.0,
         affects_lightmapped_meshes: false,
     });
@@ -99,24 +99,34 @@ fn setup(
 
 fn pass_time(
     time: Res<Time>,
-    mut sky_materials: ResMut<Assets<SkyMaterial>>,
     mut ambient_light: ResMut<GlobalAmbientLight>,
     mut sky_box_query: Query<&mut Transform, With<SkyBox>>,
     mut sun_query: Query<&mut Transform, (With<Sun>, Without<SkyBox>, Without<Moon>)>,
     mut moon_query: Query<&mut Transform, (With<Moon>, Without<SkyBox>, Without<Sun>)>,
-    mut server_time_events: MessageReader<messages::Time>,
+    mut shader_data: MessageReader<messages::ShaderData>,
 ) {
-    let angle = if let Some(t) = server_time_events.read().last() {
-        // TODO: Should probably disconnect if above TAU to force the server to be compliant.
-        t.angle % TAU
-    } else {
+    let mut new_angle = None;
+    for data in shader_data.read() {
+        let value = f32::from_bits(data.value);
+        let mut slots = ambient_light.color.to_linear();
+
+        match data.slot {
+            0 => {
+                slots.red = value;
+                new_angle = Some(value);
+            }
+            1 => slots.green = value,
+            2 => slots.blue = value,
+            3 => slots.alpha = value,
+            _ => continue,
+        }
+
+        ambient_light.color = slots.into();
+    }
+
+    let Some(angle) = new_angle else {
         return;
     };
-
-    // TODO: Is it bad to update materials like this performancewise?
-    for (_, material) in sky_materials.iter_mut() {
-        material.sun_angle = angle;
-    }
 
     let mut sky_transform = sky_box_query.single_mut().unwrap();
     sky_transform.rotation = Quat::from_rotation_z(angle);
@@ -126,8 +136,6 @@ fn pass_time(
     sun_transform.rotation *= Quat::from_rotation_z(TAU / 5000.0 * time.delta_secs());
     let mut moon_transform = moon_query.single_mut().unwrap();
     moon_transform.rotation *= Quat::from_rotation_z(TAU / 5000.0 * time.delta_secs());
-
-    ambient_light.brightness = angle.sin();
 }
 
 fn cube_mesh() -> Mesh {

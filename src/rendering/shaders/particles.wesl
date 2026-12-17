@@ -6,8 +6,13 @@ import bevy_pbr::render::{
 
 import fmc::rendering::shaders::lighting::get_light;
 
+@if(OIT_ENABLED)
+import bevy_core_pipeline::oit::draw::oit_draw;
+
 const BILLBOARD_MODE_MASK: u32 = 3u;
 const BILLBOARD_VERTICAL: u32 = 1u;
+const BILLBOARD_VELOCITY: u32 = 2u;
+const BILLBOARD_HORIZONTAL: u32 = 3u;
 const UNLIT: u32 = 4u;
 
 struct ParticleMaterialUniform {
@@ -59,6 +64,7 @@ fn billboard(
     world_from_local: mat4x4<f32>,
     vertex_position: vec3<f32>,
     offset: vec3<f32>,
+    velocity: vec3<f32>,
     billboard_mode: u32,
 ) -> vec4<f32> {
     let pivot = world_from_local[3].xyz;
@@ -70,6 +76,35 @@ fn billboard(
         let toward = normalize(vec3<f32>(to_camera.x, 0.0, to_camera.z));
         let right = vec3<f32>(toward.z, 0.0, -toward.x);
         let up = vec3<f32>(0.0, 1.0, 0.0);
+        return vec4<f32>(
+            pivot
+                + right * (vertex_position.x * width + offset.x)
+                + up * (vertex_position.y * height + offset.y)
+                + toward * offset.z,
+            1.0,
+        );
+    } else if billboard_mode == BILLBOARD_VELOCITY {
+        var up = vec3<f32>(0.0, 1.0, 0.0);
+        if dot(velocity, velocity) > 0.0001 {
+            up = -normalize(velocity);
+        }
+        let right = normalize(cross(up, view.world_position - pivot));
+        let toward = cross(right, up);
+        return vec4<f32>(
+            pivot
+                + right * (vertex_position.x * width + offset.x)
+                // XXX: Little hack with moving it up 0.5 to avoid having to do
+                // aabb collision test for the whole particle. You really don't
+                // want particles with this billboarding type to phase through
+                // what they collide with.
+                + up * ((vertex_position.y + 0.5) * height + offset.y)
+                + toward * offset.z,
+            1.0,
+        );
+    } else if billboard_mode == BILLBOARD_HORIZONTAL {
+        let right = vec3<f32>(1.0, 0.0, 0.0);
+        let up = vec3<f32>(0.0, 0.0, -1.0);
+        let toward = vec3<f32>(0.0, 1.0, 0.0);
         return vec4<f32>(
             pivot
                 + right * (vertex_position.x * width + offset.x)
@@ -104,6 +139,7 @@ fn vertex(
         world_from_local,
         in.position,
         instance.offset,
+        instance.velocity,
         instance.flags & BILLBOARD_MODE_MASK,
     );
     out.position = position_world_to_clip(world_position.xyz);
@@ -124,6 +160,8 @@ fn vertex(
 
     out.frame_index = i32(frame_index);
     out.color = instance.color;
+
+    
     out.unlit = instance.flags & UNLIT;
 
     return out;
@@ -151,8 +189,20 @@ fn fragment(
         output_color = vec4(output_color.rgb * light * 0.7, output_color.a);
     }
 
-    if output_color.a < 0.5 {
+    if output_color.a < 1.0 {
+        let distance = length(view.world_position - in.world_position.xyz);
+        output_color.a *= exp(-distance * 0.02);
+    }
+
+    if output_color.a <= 0.0 {
         discard;
+    }
+
+    @if(OIT_ENABLED) {
+        if output_color.a < 1.0 {
+            oit_draw(in.position, vec4(output_color.rgb * output_color.a, output_color.a));
+            discard;
+        }
     }
 
     return output_color;

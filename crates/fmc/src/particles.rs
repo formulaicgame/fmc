@@ -87,15 +87,18 @@ impl ParticleEffects {
 #[derive(Clone, Debug)]
 pub struct ParticleEffect {
     name: String,
-    texture: String,
+    textures: Vec<String>,
     color: Vec4,
 }
 
 impl ParticleEffect {
-    pub fn new(name: impl Into<String>, texture: impl Into<String>) -> Self {
+    pub fn new(
+        name: impl Into<String>,
+        textures: impl IntoIterator<Item = impl Into<String>>,
+    ) -> Self {
         Self {
             name: name.into(),
-            texture: texture.into(),
+            textures: textures.into_iter().map(Into::into).collect(),
             color: Vec4::ONE,
         }
     }
@@ -133,7 +136,7 @@ impl<'w> ParticleSpawner<'w> {
                 position: transform.translation,
                 rotation: transform.rotation.as_quat(),
                 scale: transform.scale.as_vec3(),
-                texture: effect.texture,
+                textures: effect.textures,
                 color: effect.color,
             },
         );
@@ -146,8 +149,8 @@ impl<'w> ParticleSpawner<'w> {
 pub struct ParticleEmitter {
     /// Id of the particle effect to spawn
     pub effect: ParticleEffectId,
-    /// Path to the texture, relative to "textures/"
-    pub texture: String,
+    /// Paths to the textures each particle picks from, relative to "textures/"
+    pub textures: Vec<String>,
     /// Tint
     pub color: Vec4,
     /// Minimum and maximum time in seconds between each time the effect is spawned
@@ -176,7 +179,7 @@ impl ParticleEmitter {
             position: global_transform.translation(),
             rotation: rotation.as_quat(),
             effect: self.effect,
-            texture: self.texture.clone(),
+            textures: self.textures.clone(),
             color: self.color,
             interval: self.interval,
         }

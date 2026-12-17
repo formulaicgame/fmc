@@ -13,7 +13,7 @@ import bevy_pbr::render::forward_io::VertexOutput;
 
 import bevy_render::maths::{PI, HALF_PI, powsafe};
 
-import fmc::rendering::shaders::lighting::{sun_height, brightness, fog_color, VOID_COLOR};
+import fmc::rendering::shaders::lighting::{sun_angle, sun_height, brightness, overcast, fog_color, VOID_COLOR, OVERCAST_COLOR};
 
 const HORIZON = -0.05;
 
@@ -21,7 +21,6 @@ struct SkyMaterialUniform {
     is_sun: u32,
     is_moon: u32,
     is_star: u32,
-    sun_angle: f32,
 };
 
 @group(constants::MATERIAL_BIND_GROUP) @binding(0)
@@ -50,15 +49,15 @@ fn fragment(
     if material.is_star != 0 {
         let starlight = mix(vec4(1.0), sky_color, smoothstep(-0.5, -0.1, sun_height()));
         // Hide stars inside glow of the moon
-        output_color = mix(sky_color, starlight, step(celestial_glow(position).a, 0.0));
+        output_color = mix(sky_color, starlight, step(celestial_glow(position).a, 0.0) * (1.0 - overcast()));
     } else if material.is_sun != 0 {
-        output_color = output_color * 1.5 * sun_color();
+        output_color = mix(sky_color, output_color * 1.5 * sun_color(), 1.0 - overcast());
     } else if material.is_moon != 0 {
         // Tints the moon slightly blue
         let emission = vec4(1.0, 1.0, 1.8, 1.0);
         output_color = output_color * emission;
         // Fade the moon as it sets/rises
-        output_color = mix(sky_color, output_color, moon_visibility());
+        output_color = mix(sky_color, output_color, moon_visibility() * (1.0 - overcast()));
     } else {
         output_color = sky_color;
     }
@@ -85,7 +84,7 @@ fn fragment(
 } 
 
 fn sky(position: vec3<f32>) -> vec4<f32> {
-    let day_color = vec4(0.1, 0.4, 1.0, 1.0);
+    let day_color = mix(vec4(0.1, 0.4, 1.0, 1.0), vec4(OVERCAST_COLOR, 1.0), overcast());
     // Important that the alpha is zero here so that the day color will overrule
     // the moon color when blending, but the night color will not.
     let night_color = vec4(VOID_COLOR, 0.0);
@@ -95,7 +94,7 @@ fn sky(position: vec3<f32>) -> vec4<f32> {
     let void_color = vec4(fog_color(fog).rgb, sky_color.a);
     sky_color = mix(void_color, sky_color, smoothstep(0.01, 0.50, position.y));
 
-    sky_color = blend_colors(sky_color, twilight(position));
+    sky_color = mix(sky_color, blend_colors(sky_color, twilight(position)), 1.0 - overcast());
 
     // Apply glow from sun/moon
     sky_color = mix(sky_color, blend_colors(sky_color, celestial_glow(position)), step(HORIZON, position.y));
@@ -105,13 +104,14 @@ fn sky(position: vec3<f32>) -> vec4<f32> {
 
 // sun/moon glow
 fn celestial_glow(position: vec3<f32>) -> vec4<f32> {
-    let sun_direction = normalize(vec3(cos(material.sun_angle), sin(material.sun_angle), 0.0));
+    let sun_direction = vec3(cos(sun_angle()), sin(sun_angle()), 0.0);
     let sun_dot = dot(position, sun_direction);
     let moon_dot = dot(position, -sun_direction);
 
     let sun_glow = vec4(1.0, 1.0, 0.0, 0.25) * sun_color() * smoothstep(-0.1, 0.0, sun_height());
     let moon_glow = vec4(0.4, 0.4, 0.7, 0.04) * moon_visibility();
-    let color = select(sun_glow, moon_glow, vec4(moon_dot > sun_dot));
+    var color = select(sun_glow, moon_glow, vec4(moon_dot > sun_dot));
+    color.a *= 1.0 - overcast();
 
     return color * smoothstep(0.96, 1.0, max(sun_dot, moon_dot));
 }
@@ -142,7 +142,7 @@ fn twilight(position: vec3<f32>) -> vec4<f32> {
     color.a = color.a - (dot(
         vec2(
             // Invert the cosine because we want it to decrease where the sun isn't
-            sign(-cos(material.sun_angle)),
+            sign(-cos(sun_angle())),
             0.0
         ),
         normalize(position.xz)) + 1.0);

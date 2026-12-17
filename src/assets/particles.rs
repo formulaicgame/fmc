@@ -8,8 +8,15 @@ use bevy::{
 };
 
 use fmc_protocol::messages;
+use smallvec::SmallVec;
 
-use crate::{game_state::GameState, networking::NetworkClient, settings::Settings, utils};
+use crate::{
+    blocks::{Block, BlockFace, BlockId},
+    game_state::GameState,
+    networking::NetworkClient,
+    settings::Settings,
+    utils,
+};
 
 const PARTICLE_EFFECT_PATH: &str = "server_assets/active/particle_effects/";
 
@@ -39,13 +46,13 @@ impl ParticleTextures {
 
 #[derive(Resource)]
 pub struct ParticleEffects {
-    id2effect: HashMap<ParticleEffectAssetId, ParticleEffect>,
+    effects: Vec<ParticleEffect>,
     name2id: HashMap<String, ParticleEffectAssetId>,
 }
 
 impl ParticleEffects {
-    pub fn get(&self, id: &ParticleEffectAssetId) -> Option<&ParticleEffect> {
-        self.id2effect.get(id)
+    pub fn get(&self, id: ParticleEffectAssetId) -> Option<&ParticleEffect> {
+        self.effects.get(id as usize)
     }
 
     pub fn get_id_by_name(&self, name: &str) -> Option<ParticleEffectAssetId> {
@@ -55,8 +62,10 @@ impl ParticleEffects {
 
 #[derive(serde::Deserialize)]
 pub struct ParticleEffect {
+    #[serde(skip)]
+    pub id: ParticleEffectAssetId,
     position: Position,
-    velocity: Velocity,
+    pub velocity: Velocity,
     pub count: u32,
     pub lifetime: [f32; 2],
     pub animation_duration: Option<f32>,
@@ -68,9 +77,185 @@ pub struct ParticleEffect {
     /// 1/16 units, first element is minimum amount, last is max
     pub random_uv: Option<UVec2>,
     #[serde(default)]
-    pub vertical_billboard: bool,
+    pub billboard: Billboard,
     #[serde(default)]
     pub unlit: bool,
+    #[serde(skip)]
+    pub death: Death,
+    pub terrain: Option<Terrain>,
+}
+
+#[derive(Copy, Clone, Default, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+#[repr(u32)]
+pub enum Billboard {
+    #[default]
+    // Forwards towards the camera
+    Camera = 0,
+    // Only around the y-axis
+    Vertical = 1,
+    // Follows the velocity
+    Velocity = 2,
+    // Flat, facing up
+    Horizontal = 3,
+}
+
+#[derive(serde::Deserialize)]
+struct ParticleEffectJson {
+    #[serde(default)]
+    death: DeathJson,
+    #[serde(flatten)]
+    effect: ParticleEffect,
+}
+
+#[derive(Default, serde::Deserialize)]
+#[serde(default)]
+struct DeathJson {
+    on_collision: bool,
+    min_density: Option<f32>,
+    max_density: Option<f32>,
+    contact_effects: Vec<ContactEffectsJson>,
+}
+
+#[derive(serde::Deserialize)]
+struct ContactEffectsJson {
+    #[serde(default)]
+    blocks: Vec<String>,
+    effects: Vec<ContactEffectJson>,
+}
+
+#[derive(serde::Deserialize)]
+struct ContactEffectJson {
+    effect: String,
+    face: BlockFace,
+    textures: Vec<String>,
+    #[serde(default = "ContactEffectJson::default_chance")]
+    chance: f32,
+}
+
+impl ContactEffectJson {
+    fn default_chance() -> f32 {
+        1.0
+    }
+}
+
+impl DeathJson {
+    fn resolve(
+        self,
+        effect_name: &str,
+        server_config: &messages::ServerConfig,
+        particle_textures: &HashMap<String, Handle<Image>>,
+    ) -> Result<Death, String> {
+        let mut contact_effects = Vec::with_capacity(self.contact_effects.len());
+
+        for contact in self.contact_effects {
+            let mut blocks = SmallVec::new();
+            for block_name in &contact.blocks {
+                let Some(block_id) = server_config.block_ids.get(block_name) else {
+                    return Err(format!(
+                        "Misconfigured assets: the particle effect '{}' has contact effects for \
+                        the block '{}', but the block does not exist.",
+                        effect_name, block_name
+                    ));
+                };
+                blocks.push(*block_id);
+            }
+
+            let mut effects = Vec::with_capacity(contact.effects.len());
+            for contact_effect in contact.effects {
+                let Some(effect) = server_config
+                    .particle_effect_ids
+                    .get(&contact_effect.effect)
+                else {
+                    return Err(format!(
+                        "Misconfigured assets: the particle effect '{}' has the contact effect \
+                        '{}', but the effect does not exist.",
+                        effect_name, contact_effect.effect
+                    ));
+                };
+
+                let mut textures = Vec::with_capacity(contact_effect.textures.len());
+                for texture_name in &contact_effect.textures {
+                    let Some(texture) = particle_textures.get(texture_name) else {
+                        return Err(format!(
+                            "Misconfigured assets: the particle effect '{}' has a contact effect \
+                            that uses the texture '{}', but the texture does not exist.",
+                            effect_name, texture_name
+                        ));
+                    };
+                    textures.push(texture.clone());
+                }
+
+                effects.push(ContactEffect {
+                    effect: *effect,
+                    face: contact_effect.face,
+                    textures,
+                    chance: contact_effect.chance,
+                });
+            }
+
+            contact_effects.push(ContactEffects { blocks, effects });
+        }
+
+        Ok(Death {
+            on_collision: self.on_collision,
+            min_density: self.min_density,
+            max_density: self.max_density,
+            contact_effects,
+        })
+    }
+}
+
+#[derive(Default)]
+pub struct Death {
+    on_collision: bool,
+    min_density: Option<f32>,
+    max_density: Option<f32>,
+    contact_effects: Vec<ContactEffects>,
+}
+
+struct ContactEffects {
+    blocks: SmallVec<[BlockId; 4]>,
+    effects: Vec<ContactEffect>,
+}
+
+pub struct ContactEffect {
+    pub effect: ParticleEffectAssetId,
+    pub face: BlockFace,
+    pub textures: Vec<Handle<Image>>,
+    pub chance: f32,
+}
+
+impl Death {
+    pub fn contact_effects(&self, block_id: BlockId) -> &[ContactEffect] {
+        self.contact_effects
+            .iter()
+            .find(|contact| contact.blocks.is_empty() || contact.blocks.contains(&block_id))
+            .map(|contact| contact.effects.as_slice())
+            .unwrap_or_default()
+    }
+
+    pub fn can_die(&self) -> bool {
+        self.on_collision || self.min_density.is_some() || self.max_density.is_some()
+    }
+
+    pub fn is_fatal(&self, block: &Block) -> bool {
+        if block.is_solid() {
+            return self.on_collision;
+        }
+
+        let has_density_limit = self.min_density.is_some() || self.max_density.is_some();
+
+        has_density_limit
+            && self.min_density.is_none_or(|min| block.density() >= min)
+            && self.max_density.is_none_or(|max| block.density() <= max)
+    }
+}
+
+#[derive(Copy, Clone, PartialEq, Eq, serde::Deserialize)]
+#[serde(rename_all = "lowercase")]
+pub enum Terrain {
+    Above,
 }
 
 impl ParticleEffect {
@@ -78,15 +263,11 @@ impl ParticleEffect {
         match self.position {
             Position::Circle {
                 center,
-                radius,
-                sampling,
+                radius: [min, max],
                 axis,
             } => {
                 let angle = rng.next_f32() * std::f32::consts::TAU;
-                let r = match sampling {
-                    Sampling::Surface => radius,
-                    Sampling::Volume => radius * rng.next_f32().sqrt(),
-                };
+                let r = (min * min + (max * max - min * min) * rng.next_f32()).sqrt();
                 let (a, b) = axis.normalize().any_orthonormal_pair();
                 center + r * (angle.cos() * a + angle.sin() * b)
             }
@@ -117,13 +298,14 @@ impl ParticleEffect {
                 center,
                 axis,
                 speed,
+                ..
             } => {
                 let axis = axis.normalize();
                 let offset = position - center;
                 let direction = (offset - axis * offset.dot(axis)).normalize();
                 (direction, speed)
             }
-            Velocity::Sphere { center, speed } => ((position - center).normalize(), speed),
+            Velocity::Sphere { center, speed, .. } => ((position - center).normalize(), speed),
         };
         direction * (speed[0] + (speed[1] - speed[0]) * rng.next_f32())
     }
@@ -134,8 +316,7 @@ impl ParticleEffect {
 enum Position {
     Circle {
         center: Vec3,
-        radius: f32,
-        sampling: Sampling,
+        radius: [f32; 2],
         axis: Vec3,
     },
     Sphere {
@@ -154,16 +335,28 @@ enum Sampling {
 
 #[derive(serde::Deserialize)]
 #[serde(tag = "shape", rename_all = "lowercase")]
-enum Velocity {
+pub enum Velocity {
     Circle {
         center: Vec3,
         axis: Vec3,
         speed: [f32; 2],
+        #[serde(default)]
+        wind: f32,
     },
     Sphere {
         center: Vec3,
         speed: [f32; 2],
+        #[serde(default)]
+        wind: f32,
     },
+}
+
+impl Velocity {
+    pub fn wind(&self) -> f32 {
+        match self {
+            Self::Circle { wind, .. } | Self::Sphere { wind, .. } => *wind,
+        }
+    }
 }
 
 pub(super) fn load_particle_effects(
@@ -279,10 +472,8 @@ pub(super) fn load_particle_effects(
         }
     };
 
-    let mut effects = ParticleEffects {
-        id2effect: HashMap::new(),
-        name2id: HashMap::new(),
-    };
+    let mut maybe_effects = Vec::new();
+    maybe_effects.resize_with(server_config.particle_effect_ids.len(), || None);
 
     for dir_entry in directory {
         let path = match dir_entry {
@@ -318,7 +509,7 @@ pub(super) fn load_particle_effects(
             }
         };
 
-        let effect: ParticleEffect = match serde_json::from_reader(file) {
+        let ParticleEffectJson { death, mut effect } = match serde_json::from_reader(file) {
             Ok(e) => e,
             Err(e) => {
                 net.disconnect(&format!(
@@ -329,19 +520,39 @@ pub(super) fn load_particle_effects(
             }
         };
 
-        effects.name2id.insert(name, *id);
-        effects.id2effect.insert(*id, effect);
+        effect.id = *id;
+
+        effect.death = match death.resolve(&name, &server_config, &textures) {
+            Ok(death) => death,
+            Err(e) => {
+                net.disconnect(e);
+                return;
+            }
+        };
+
+        let Some(maybe_effect) = maybe_effects.get_mut(*id as usize) else {
+            net.disconnect(format!(
+                "Misconfigured assets: The server sent the id '{}' for the particle effect '{}', but it is higher than the number of effects.",
+                id, name
+            ));
+            return;
+        };
+        *maybe_effect = Some(effect);
     }
 
     for (name, id) in server_config.particle_effect_ids.iter() {
-        if !effects.id2effect.contains_key(id) {
+        if !matches!(maybe_effects.get(*id as usize), Some(Some(_))) {
             net.disconnect(&format!(
                 "Misconfigured assets: Missing particle effect, no particle effect with the name '{}', make sure it is included in the assets",
                 name
             ));
+            return;
         }
     }
 
-    commands.insert_resource(effects);
+    commands.insert_resource(ParticleEffects {
+        effects: maybe_effects.into_iter().flatten().collect(),
+        name2id: server_config.particle_effect_ids.clone(),
+    });
     commands.insert_resource(ParticleTextures(textures));
 }

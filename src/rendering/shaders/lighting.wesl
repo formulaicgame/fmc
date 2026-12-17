@@ -4,6 +4,8 @@ import bevy_pbr::render::{
 };
 
 const VOID_COLOR: vec3<f32> = vec3<f32>(0.0003, 0.0005, 0.0012);
+const OVERCAST_COLOR: vec3<f32> = vec3<f32>(0.45, 0.47, 0.5);
+const ATMOSPHERIC_FOG_END: f32 = 128.0;
 
 fn get_light(
     light_texture: texture_3d<f32>,
@@ -31,15 +33,28 @@ fn get_light(
 //}
 
 fn fog_color(fog: Fog) -> vec4<f32> {
-    return vec4(mix(VOID_COLOR, fog.base_color.rgb, brightness()), fog.base_color.a);
+    let fog_end = fog.be.y;
+    // TODO: This is just a heuristic. Maybe pass "atmospheric" in the
+    // block's fog and smuggle that into the fog struct somewhere.
+    let is_atmospheric = step(ATMOSPHERIC_FOG_END, fog_end);
+    let day_color = mix(fog.base_color.rgb, OVERCAST_COLOR, overcast() * is_atmospheric);
+    return vec4(mix(VOID_COLOR, day_color, brightness()), fog.base_color.a);
 }
 
 fn brightness() -> f32 {
-    return smoothstep(-0.15, 0.50, sun_height());
+    return smoothstep(-0.15, 0.50, sun_height()) * (1.0 - 0.7 * overcast());
+}
+
+fn overcast() -> f32 {
+    return 1.0 - pow(saturate(1.0 - lights.ambient_color.g), 2.2);
 }
 
 fn sun_height() -> f32 {
-    return lights.ambient_color.a;
+    return sin(sun_angle());
+}
+
+fn sun_angle() -> f32 {
+    return lights.ambient_color.r;
 }
 
 // WGSL's `%` is the truncated remainder, so it keeps the sign of the dividend. This folds the

@@ -1,20 +1,21 @@
 mod network_message;
 
-/// Everything that happens on connection and disconnection
-mod connection;
-/// Chunk management
-mod chunk;
+mod audio;
 /// Individual changes to blocks
 mod blocks;
-/// Things like players, the sun/skybox, arrows. Everything that is not a block.
-mod models;
-/// Changes to the player.
-mod player;
+/// Chunk management
+mod chunk;
+/// Everything that happens on connection and disconnection
+mod connection;
 /// User interface
 mod interfaces;
-mod audio;
+/// Things like players, the sun/skybox, arrows. Everything that is not a block.
+mod models;
 mod particles;
+/// Changes to the player.
+mod player;
 pub mod plugins;
+mod shader;
 
 pub mod messages;
 pub use network_message::{ClientBound, ServerBound};
@@ -39,7 +40,7 @@ pub enum MessageType {
     AssetResponse,
     Disconnect,
     ServerConfig,
-    Time,
+    ShaderData,
     Chunk,
     BlockUpdates,
     NewModel,
@@ -61,6 +62,7 @@ pub enum MessageType {
     DeleteParticle,
     ParticleEmitter,
     DeleteParticleEmitter,
+    ParticleWind,
     Plugin,
     PluginData,
     ModelBone,

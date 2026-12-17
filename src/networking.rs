@@ -32,7 +32,7 @@ impl Plugin for ClientPlugin {
             .add_message::<messages::AssetResponse>()
             .add_message::<messages::Disconnect>()
             .add_message::<messages::ServerConfig>()
-            .add_message::<messages::Time>()
+            .add_message::<messages::ShaderData>()
             .add_message::<messages::Chunk>()
             .add_message::<messages::BlockUpdates>()
             .add_message::<messages::NewModel>()
@@ -52,6 +52,7 @@ impl Plugin for ClientPlugin {
             .add_message::<messages::DeleteParticle>()
             .add_message::<messages::ParticleEmitter>()
             .add_message::<messages::DeleteParticleEmitter>()
+            .add_message::<messages::ParticleWind>()
             .add_message::<messages::Plugin>()
             .add_message::<messages::PluginData>()
             .add_systems(OnEnter(GameState::Playing), send_client_ready)
@@ -526,7 +527,7 @@ struct MessageWriters<'w> {
     asset_response: MessageWriter<'w, messages::AssetResponse>,
     disconnect: MessageWriter<'w, messages::Disconnect>,
     server_config: MessageWriter<'w, messages::ServerConfig>,
-    time: MessageWriter<'w, messages::Time>,
+    shader_data: MessageWriter<'w, messages::ShaderData>,
     chunk: MessageWriter<'w, messages::Chunk>,
     block_updates: MessageWriter<'w, messages::BlockUpdates>,
     new_model: MessageWriter<'w, messages::NewModel>,
@@ -546,6 +547,7 @@ struct MessageWriters<'w> {
     delete_particle: MessageWriter<'w, messages::DeleteParticle>,
     particle_emitter: MessageWriter<'w, messages::ParticleEmitter>,
     delete_particle_emitter: MessageWriter<'w, messages::DeleteParticleEmitter>,
+    particle_wind: MessageWriter<'w, messages::ParticleWind>,
     plugin: MessageWriter<'w, messages::Plugin>,
     plugin_data: MessageWriter<'w, messages::PluginData>,
 }
@@ -582,7 +584,7 @@ fn read_messages(net: ResMut<NetworkClient>, mut message_writers: MessageWriters
             AssetResponse => receive!(asset_response),
             Disconnect => receive!(disconnect),
             ServerConfig => receive!(server_config),
-            Time => receive!(time),
+            ShaderData => receive!(shader_data),
             Chunk => receive!(chunk),
             BlockUpdates => receive!(block_updates),
             NewModel => receive!(new_model),
@@ -602,6 +604,7 @@ fn read_messages(net: ResMut<NetworkClient>, mut message_writers: MessageWriters
             DeleteParticle => receive!(delete_particle),
             ParticleEmitter => receive!(particle_emitter),
             DeleteParticleEmitter => receive!(delete_particle_emitter),
+            ParticleWind => receive!(particle_wind),
             Plugin => receive!(plugin),
             PluginData => receive!(plugin_data),
             _ => {

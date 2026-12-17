@@ -167,20 +167,31 @@ fn load_blocks(
                 };
 
                 let [min, max] = emitter.interval;
-                if !(min > 0.0 && max >= min) {
+                if !(min >= 0.001
+                    && max >= min
+                    && std::time::Duration::try_from_secs_f32(max).is_ok())
+                {
                     panic!(
                         "Failed to read block at: {}\nError: the particle emitter interval \
-                        [{}, {}] must be positive and ordered from min to max",
+                        [{}, {}] must be at least 0.001 seconds and ordered from min to max",
                         file_path.display(),
                         min,
                         max
                     );
                 }
 
+                if emitter.textures.is_empty() {
+                    panic!(
+                        "Failed to read block at: {}\nError: the particle emitter needs at least \
+                        one texture",
+                        file_path.display(),
+                    );
+                }
+
                 BlockParticleEmitter {
                     emitter: ParticleEmitter {
                         effect,
-                        texture: emitter.texture.clone(),
+                        textures: emitter.textures.clone(),
                         color: emitter.color,
                         interval: emitter.interval,
                     },
@@ -575,7 +586,7 @@ pub struct BlockParticleEmitter {
 #[derive(Deserialize, Debug)]
 struct ParticleEmitterJson {
     effect: String,
-    texture: String,
+    textures: Vec<String>,
     #[serde(default = "ParticleEmitterJson::default_color")]
     color: Vec4,
     interval: [f32; 2],

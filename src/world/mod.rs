@@ -6,10 +6,12 @@ use crate::{game_state::GameState, player::camera::MainCamera};
 
 mod chunk;
 mod chunk_manager;
+mod height_map;
 mod world_map;
 
 pub use chunk::{Chunk, ChunkFace};
 pub use chunk_manager::NewChunkEvent;
+pub use height_map::HeightMap;
 pub use world_map::WorldMap;
 
 pub struct WorldPlugin;
@@ -17,6 +19,7 @@ impl Plugin for WorldPlugin {
     fn build(&self, app: &mut App) {
         app.add_plugins(world_map::WorldMapPlugin)
             .add_plugins(chunk_manager::ChunkManagerPlugin)
+            .add_plugins(height_map::HeightMapPlugin)
             .insert_resource(Origin(ChunkPosition::default()))
             .add_systems(
                 PostUpdate,

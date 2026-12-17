@@ -38,16 +38,6 @@ pub struct Disconnect {
     pub message: String,
 }
 
-// TODO: This is meant to be temporary. As day/night is defined client-side, the server only sends
-// the time of day (as angle of sun).
-/// Sets the time of day.
-#[cfg_attr(feature = "bevy", derive(Message))]
-#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
-pub struct Time {
-    /// Angle of the sun
-    pub angle: f32,
-}
-
 /// A set of assets from the server
 #[cfg_attr(feature = "bevy", derive(Message))]
 #[derive(ClientBound, Serialize, Deserialize, Debug)]

@@ -12,8 +12,8 @@ pub struct ParticleEffect {
     pub rotation: Quat,
     /// Scale applied to the spawned particles' final size
     pub scale: Vec3,
-    /// Path to the texture, relative to "textures/"
-    pub texture: String,
+    /// Paths to the textures each particle picks from, relative to "textures/"
+    pub textures: Vec<String>,
     /// Tint
     pub color: Vec4,
 }
@@ -64,8 +64,8 @@ pub struct ParticleEmitter {
     pub rotation: Quat,
     /// Asset id of the particle effect to spawn
     pub effect: u32,
-    /// Path to the texture, relative to "textures/"
-    pub texture: String,
+    /// Paths to the textures each particle picks from, relative to "textures/"
+    pub textures: Vec<String>,
     /// Tint
     pub color: Vec4,
     /// Minimum and maximum time in seconds between each time the effect is spawned
@@ -78,4 +78,10 @@ pub struct ParticleEmitter {
 pub struct DeleteParticleEmitter {
     /// Id of the particle emitter
     pub id: u32,
+}
+
+#[cfg_attr(feature = "bevy", derive(Message))]
+#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
+pub struct ParticleWind {
+    pub velocity: Vec3,
 }

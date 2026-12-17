@@ -22,8 +22,6 @@ pub struct SkyMaterial {
     #[texture(1)]
     #[sampler(2)]
     texture: Option<Handle<Image>>,
-    // If this is the skybox, this is set
-    pub sun_angle: f32,
     is_sun: bool,
     is_moon: bool,
     is_star: bool,
@@ -65,7 +63,6 @@ pub struct SkyMaterialUniform {
     is_sun: u32,
     is_moon: u32,
     is_star: u32,
-    sun_angle: f32,
 }
 
 impl From<&SkyMaterial> for SkyMaterialUniform {
@@ -74,7 +71,6 @@ impl From<&SkyMaterial> for SkyMaterialUniform {
             is_sun: material.is_sun as u32,
             is_moon: material.is_moon as u32,
             is_star: material.is_star as u32,
-            sun_angle: material.sun_angle,
         }
     }
 }

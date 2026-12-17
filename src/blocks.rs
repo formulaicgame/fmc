@@ -195,6 +195,7 @@ pub fn load_blocks(
                 light,
                 fog,
                 placement,
+                density,
                 particle_emitters,
             } => {
                 let particle_emitters = match particle_emitters
@@ -388,6 +389,7 @@ pub fn load_blocks(
                     fog_settings,
                     placement,
                     aabb,
+                    density,
                     particle_emitters,
                 }
             }
@@ -399,6 +401,7 @@ pub fn load_blocks(
                 interactable,
                 light,
                 placement,
+                density,
             } => {
                 // TODO: model must cause a disconnect if not found
                 let model = {
@@ -419,6 +422,7 @@ pub fn load_blocks(
                     fog_settings: None,
                     placement,
                     aabb: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
+                    density,
                     particle_emitters: Vec::new(),
                 }
             }
@@ -499,6 +503,7 @@ pub struct Block {
     placement: BlockPlacement,
     // The bounding box of the block
     aabb: Aabb,
+    density: f32,
     particle_emitters: Vec<ParticleEmitterConfig>,
 }
 
@@ -544,6 +549,10 @@ impl Block {
         &self.aabb
     }
 
+    pub fn density(&self) -> f32 {
+        self.density
+    }
+
     pub fn particle_emitters(&self) -> &[ParticleEmitterConfig] {
         &self.particle_emitters
     }
@@ -552,7 +561,7 @@ impl Block {
 #[derive(Debug)]
 pub struct ParticleEmitterConfig {
     pub effect: ParticleEffectAssetId,
-    pub texture: Handle<Image>,
+    pub textures: Vec<Handle<Image>>,
     pub color: Vec4,
     pub interval: [f32; 2],
     pub offset: Vec3,
@@ -562,7 +571,7 @@ pub struct ParticleEmitterConfig {
 #[derive(Deserialize)]
 struct ParticleEmitterJson {
     effect: String,
-    texture: String,
+    textures: Vec<String>,
     #[serde(default = "ParticleEmitterJson::default_color")]
     color: Vec4,
     interval: [f32; 2],
@@ -595,26 +604,30 @@ impl ParticleEmitterJson {
             ));
         };
 
-        let Some(texture) = particle_textures.get(&self.texture).cloned() else {
-            return Err(format!(
-                "Misconfigured assets: the particle emitter of block '{}' uses the texture \
-                '{}', but the texture does not exist.",
-                block_name, self.texture
-            ));
-        };
+        let mut textures = Vec::with_capacity(self.textures.len());
+        for name in &self.textures {
+            let Some(texture) = particle_textures.get(name) else {
+                return Err(format!(
+                    "Misconfigured assets: the particle emitter of block '{}' uses the texture \
+                    '{}', but the texture does not exist.",
+                    block_name, name
+                ));
+            };
+            textures.push(texture.clone());
+        }
 
         let [min, max] = self.interval;
-        if !(min > 0.0 && max >= min) {
+        if !(min >= 0.001 && max >= min && std::time::Duration::try_from_secs_f32(max).is_ok()) {
             return Err(format!(
                 "Misconfigured assets: the particle emitter of block '{}' has the interval \
-                [{}, {}], it must be positive and ordered from min to max.",
+                [{}, {}], it must be at least 0.001 seconds and ordered from min to max.",
                 block_name, min, max
             ));
         }
 
         Ok(ParticleEmitterConfig {
             effect,
-            texture,
+            textures,
             color: self.color,
             interval: self.interval,
             offset: self.offset,
@@ -746,6 +759,8 @@ enum BlockJson {
         #[serde(default)]
         placement: BlockPlacement,
         #[serde(default)]
+        density: f32,
+        #[serde(default)]
         particle_emitters: Vec<ParticleEmitterJson>,
     },
     Model {
@@ -765,6 +780,8 @@ enum BlockJson {
         /// Block placement rules
         #[serde(default)]
         placement: BlockPlacement,
+        #[serde(default)]
+        density: f32,
     },
 }
 
