@@ -1,8 +1,13 @@
 import bevy_pbr::render::{
     mesh_functions,
     view_transformations::position_world_to_clip,
-    mesh_view_bindings::{lights, globals, view},
+    mesh_view_bindings::{lights, view},
 };
+
+@if(PREPASS_PIPELINE)
+import bevy_render::globals::Globals;
+@else
+import bevy_pbr::render::mesh_view_bindings::globals;
 
 import fmc::rendering::shaders::lighting::get_light;
 
@@ -47,7 +52,7 @@ var<storage, read> instances: array<ParticleInstance>;
 struct VertexInput {
     @builtin(instance_index) instance_index: u32,
     @location(0) position: vec3<f32>,
-    @location(2) uv: vec2<f32>,
+    @location(1) uv: vec2<f32>,
 }
 
 struct VertexOutput {
@@ -167,6 +172,18 @@ fn vertex(
     return out;
 }
 
+@if(PREPASS_PIPELINE) {
+@group(0) @binding(1) var<uniform> globals: Globals;
+
+@fragment
+fn fragment(in: VertexOutput) {
+    let alpha = textureSample(texture, texture_sampler, in.uv, in.frame_index).a * in.color.a;
+    if alpha < 1.0 {
+        discard;
+    }
+}
+}
+@else
 @fragment
 fn fragment(
     in: VertexOutput

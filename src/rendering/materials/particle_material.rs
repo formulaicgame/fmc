@@ -1,6 +1,8 @@
 use bevy::{
     asset::Handle,
     image::Image,
+    mesh::MeshVertexBufferLayoutRef,
+    pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     reflect::TypePath,
     render::{render_resource::*, storage::ShaderBuffer},
@@ -36,11 +38,21 @@ pub struct ParticleMaterial {
 }
 
 impl Material for ParticleMaterial {
-    fn enable_shadows() -> bool {
-        false
+    fn specialize(
+        _pipeline: &MaterialPipeline,
+        descriptor: &mut RenderPipelineDescriptor,
+        layout: &MeshVertexBufferLayoutRef,
+        _key: MaterialPipelineKey<Self>,
+    ) -> Result<(), SpecializedMeshPipelineError> {
+        descriptor.vertex.buffers = vec![layout.0.get_layout(&[
+            Mesh::ATTRIBUTE_POSITION.at_shader_location(0),
+            Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
+        ])?];
+
+        Ok(())
     }
 
-    fn enable_prepass() -> bool {
+    fn enable_shadows() -> bool {
         false
     }
 
@@ -49,6 +61,14 @@ impl Material for ParticleMaterial {
     }
 
     fn fragment_shader() -> ShaderRef {
+        PARTICLE_SHADER.into()
+    }
+
+    fn prepass_vertex_shader() -> ShaderRef {
+        PARTICLE_SHADER.into()
+    }
+
+    fn prepass_fragment_shader() -> ShaderRef {
         PARTICLE_SHADER.into()
     }
 

@@ -162,6 +162,14 @@ impl Material for BlockMaterial {
         BLOCK_SHADER.into()
     }
 
+    fn prepass_vertex_shader() -> ShaderRef {
+        BLOCK_SHADER.into()
+    }
+
+    fn prepass_fragment_shader() -> ShaderRef {
+        BLOCK_SHADER.into()
+    }
+
     #[inline]
     fn alpha_mode(&self) -> AlphaMode {
         self.alpha_mode

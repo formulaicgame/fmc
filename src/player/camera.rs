@@ -99,9 +99,7 @@ pub(super) fn camera_bundle(settings: &Settings) -> impl Bundle {
     (
         MainCamera,
         Camera3d::default(),
-        // TODO: This is useful, but runs into some validation error with the clouds prepass
-        // pipeline. Maybe something about using it in bind group while used as depth stencil?
-        // bevy::core_pipeline::prepass::DepthPrepass,
+        bevy::core_pipeline::prepass::DepthPrepass,
         Camera {
             order: 0,
             ..default()

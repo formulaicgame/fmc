@@ -3,9 +3,16 @@ import bevy_pbr::render::{
     view_transformations::position_world_to_clip,
     pbr_functions::premultiply_alpha,
     pbr_types,
-    mesh_view_bindings::{globals, lights, view},
+    mesh_view_bindings::{lights, view},
     mesh_view_types::{FOG_MODE_OFF, Fog},
 };
+
+import bevy_pbr::prepass::utils as prepass_utils;
+
+@if(PREPASS_PIPELINE)
+import bevy_render::globals::Globals;
+@else
+import bevy_pbr::render::mesh_view_bindings::globals;
 
 @if(DISTANCE_FOG)
 import bevy_pbr::render::mesh_view_bindings::fog;
@@ -145,6 +152,21 @@ var light_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4)
 var light_texture_sampler: sampler;
 
+@if(PREPASS_PIPELINE) {
+@group(0) @binding(1) var<uniform> globals: Globals;
+
+@fragment
+fn fragment(
+    @location(2) uv: vec2<f32>,
+    @location(3) @interpolate(flat) texture_index: i32,
+) {
+    let fps = 10.0;
+    let texture_index_animation_offset: i32 = texture_index + i32(globals.time * fps) % i32(material.animation_frames);
+    let color = material.base_color * textureSample(texture_array, texture_array_sampler, uv, texture_index_animation_offset);
+    _ = alpha_discard(material, color);
+}
+}
+@else
 @fragment
 fn fragment(
     @builtin(position) frag_coord: vec4<f32>,
@@ -190,6 +212,36 @@ fn fragment(
     //    output_color.a = alpha;
     //}
 
+    @if(MATERIAL_OIT_ENABLED) {
+        let to_camera = view.world_position.xyz - world_position.xyz;
+        let surface_distance = length(to_camera);
+        let view_direction = to_camera / surface_distance;
+
+        let facing = dot(normalize(world_normal), view_direction);
+        let sharpness = 1.0 - facing * facing;
+
+        // How far past the transparent surface you can see in blocks. 
+        // This is scaled by the viewing angle, sharper the angle the more
+        // opaque it becomes, 0 degrees is opaque, 90 degrees it has no
+        // effect.
+        const BACKGROUND_DISTANCE: f32 = 50.0;
+        let background_distance = surface_distance * frag_coord.z / max(prepass_utils::prepass_depth(frag_coord, 0u), 0.000001);
+        let distance_behind = max(background_distance - surface_distance, 0.0);
+        let background_opacity = sharpness * (1.0 - exp(-distance_behind / BACKGROUND_DISTANCE));
+
+        // How far away from the surface you can be before it turns opaque, as a
+        // fraction of the fog's length.
+        const SURFACE_FOG_FRACTION: f32 = 0.1;
+        let fade_distance = (fog.be.y - fog.be.x) * SURFACE_FOG_FRACTION;
+        let surface_opacity = 1.0 - exp(-max(surface_distance - fog.be.x, 0.0) / fade_distance);
+
+        let opacity = 1.0 - (1.0 - background_opacity) * (1.0 - surface_opacity);
+
+        let strength = smoothstep(0.1, 0.75, output_color.a);
+
+        output_color.a = mix(output_color.a, 1.0, strength * opacity);
+    }
+
     @if(DISTANCE_FOG) {
         //if ((material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_FOG_ENABLED_BIT) != 0u) {
         var fog_copy = fog;
@@ -219,7 +271,8 @@ fn fragment(
         // AlphaMode::Premultiplied or AlphaMode::Add, but check anyway in case they change it.
         let alpha_mode = material.flags & pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_RESERVED_BITS;
         if alpha_mode != pbr_types::STANDARD_MATERIAL_FLAGS_ALPHA_MODE_OPAQUE {
-            oit_draw(frag_coord, vec4(output_color.rgb * output_color.a, output_color.a));
+            let dithered_alpha = saturate(output_color.a + screen_space_dither(frag_coord.xy).r);
+            oit_draw(frag_coord, vec4(output_color.rgb * output_color.a, dithered_alpha));
             discard;
         }
     }
@@ -247,9 +300,7 @@ fn apply_fog(
     // TODO: fog_params has a 'mode' field that can be appropriated to apply
     // fogs differently, for now just squared
     fog_color.a *= fog_color.a;
-    // The input_color alpha and fog alpha are added to transition water opacity to opaque so that
-    // you can only see through it at very sharp angles.
-    return vec4<f32>(mix(input_color.rgb, fog_color.rgb, fog_color.a), saturate(input_color.a + fog_color.a));
+    return vec4<f32>(mix(input_color.rgb, fog_color.rgb, fog_color.a), input_color.a);
 }
 
 fn alpha_discard(material: BlockMaterial, output_color: vec4<f32>) -> vec4<f32> {

@@ -128,12 +128,9 @@ impl MaterialExtension for ModelMaterialExtension {
             let layout_attribute = layout.0.layout().attributes[index];
 
             descriptor.vertex.shader_defs.push("BLOCK_TEXTURE".into());
-            descriptor
-                .fragment
-                .as_mut()
-                .unwrap()
-                .shader_defs
-                .push("BLOCK_TEXTURE".into());
+            if let Some(fragment) = descriptor.fragment.as_mut() {
+                fragment.shader_defs.push("BLOCK_TEXTURE".into());
+            }
             descriptor.vertex.buffers[0]
                 .attributes
                 .push(VertexAttribute {
