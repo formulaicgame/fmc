@@ -17,8 +17,26 @@ use crate::{
     world::WorldMap,
 };
 
-const MARGIN: f64 = 0.01;
-
+/// Tracks contact between entities and the blocks in the world.
+///
+/// Usage:
+/// ```
+/// struct Water;
+/// fn setup(
+///    blocks: Res<Blocks>,
+///    mut contact_registry: ResMut<BlockContactRegistry>
+/// ) {
+///     let block_id = blocks.get("water");
+///     contact_registry.regster::<Water>(block_id);
+/// }
+/// fn handle(mut contact_events: MessageReader<BlockContact<Water>>) {
+///     for event in contact_events.read() {
+///         match event.kind {
+///             ...
+///         }
+///     }
+/// }
+/// ```
 pub struct ContactPlugin;
 impl Plugin for ContactPlugin {
     fn build(&self, app: &mut App) {
@@ -280,10 +298,12 @@ fn update(
             contact.elapsed = 0.0;
         }
 
+        // Physics will always put you outside of any solid block so to know whether there is
+        // contact the aabb must grow a little.
         fn grow(aabb: Aabb) -> Aabb {
             Aabb {
                 center: aabb.center,
-                half_extents: aabb.half_extents + MARGIN,
+                half_extents: aabb.half_extents + 0.01,
             }
         }
 

@@ -136,7 +136,6 @@ fn on_model_spawn(
 #[derive(Component, Default, Reflect)]
 #[reflect(Component, Default)]
 pub struct AnimationTransitions {
-    main_animation: Option<AnimationNodeIndex>,
     transitions: Vec<AnimationTransition>,
 }
 
@@ -144,13 +143,11 @@ pub struct AnimationTransitions {
 impl Clone for AnimationTransitions {
     fn clone(&self) -> Self {
         Self {
-            main_animation: self.main_animation,
             transitions: self.transitions.clone(),
         }
     }
 
     fn clone_from(&mut self, source: &Self) {
-        self.main_animation = source.main_animation;
         self.transitions.clone_from(&source.transitions);
     }
 }
@@ -163,7 +160,8 @@ pub struct AnimationTransition {
     /// How much to decrease `current_weight` per second
     weight_decline_per_sec: f32,
     /// The animation that is being faded out
-    animation: AnimationNodeIndex,
+    from: AnimationNodeIndex,
+    to: AnimationNodeIndex,
 }
 
 impl AnimationTransitions {
@@ -173,41 +171,46 @@ impl AnimationTransitions {
         AnimationTransitions::default()
     }
 
-    /// Plays a new animation on the given [`AnimationPlayer`], fading out any
-    /// existing animations that were already playing over the
-    /// `transition_duration`.
-    ///
-    /// Pass [`Duration::ZERO`] to instantly switch to a new animation, avoiding
-    /// any transition.
     pub fn play<'p>(
         &mut self,
         player: &'p mut AnimationPlayer,
-        new_animation: AnimationNodeIndex,
-        transition_duration: Duration,
+        animation: AnimationNodeIndex,
     ) -> &'p mut ActiveAnimation {
-        if let Some(old_animation_index) = self.main_animation.replace(new_animation) {
-            if let Some(old_animation) = player.animation_mut(old_animation_index) {
-                if !old_animation.is_paused() {
-                    self.transitions.push(AnimationTransition {
-                        current_weight: old_animation.weight(),
-                        weight_decline_per_sec: 1.0 / transition_duration.as_secs_f32(),
-                        animation: old_animation_index,
-                    });
+        // If already transitioning away from this animation, cancel the transition.
+        self.transitions
+            .retain(|transition| transition.from != animation);
+
+        player.play(animation)
+    }
+
+    pub fn transition<'p>(
+        &mut self,
+        player: &'p mut AnimationPlayer,
+        from: AnimationNodeIndex,
+        to: AnimationNodeIndex,
+        duration: Duration,
+    ) -> &'p mut ActiveAnimation {
+        if from != to {
+            self.transitions
+                .retain(|transition| transition.from != from);
+
+            for transition in self.transitions.iter_mut() {
+                if transition.to == from {
+                    transition.to = to;
                 }
+            }
+
+            if let Some(old_animation) = player.animation(from) {
+                self.transitions.push(AnimationTransition {
+                    current_weight: old_animation.weight(),
+                    weight_decline_per_sec: 1.0 / duration.as_secs_f32(),
+                    from,
+                    to,
+                });
             }
         }
 
-        // If already transitioning away from this animation, cancel the transition.
-        // Otherwise the transition ending would incorrectly stop the new animation.
-        self.transitions
-            .retain(|transition| transition.animation != new_animation);
-
-        player.play(new_animation)
-    }
-
-    /// Obtain the currently playing main animation.
-    pub fn get_main_animation(&self) -> Option<AnimationNodeIndex> {
-        self.main_animation
+        self.play(player, to)
     }
 }
 
@@ -217,31 +220,27 @@ pub fn advance_transitions(
     mut query: Query<(&mut AnimationTransitions, &mut AnimationPlayer)>,
     time: Res<Time>,
 ) {
-    // We use a "greedy layer" system here. The top layer (most recent
-    // transition) gets as much as weight as it wants, and the remaining amount
-    // is divided between all the other layers, eventually culminating in the
-    // currently-playing animation receiving whatever's left. This results in a
-    // nicely normalized weight.
     for (mut animation_transitions, mut player) in query.iter_mut() {
-        let mut remaining_weight = 1.0;
-        for transition in &mut animation_transitions.transitions.iter_mut().rev() {
+        for transition in animation_transitions.transitions.iter_mut() {
             // Decrease weight.
             transition.current_weight = (transition.current_weight
                 - transition.weight_decline_per_sec * time.delta_secs())
             .max(0.0);
-
-            // Update weight.
-            let Some(ref mut animation) = player.animation_mut(transition.animation) else {
-                continue;
-            };
-            animation.set_weight(transition.current_weight * remaining_weight);
-            remaining_weight -= animation.weight();
         }
 
-        if let Some(main_animation_index) = animation_transitions.main_animation {
-            if let Some(ref mut animation) = player.animation_mut(main_animation_index) {
-                animation.set_weight(remaining_weight);
+        // Update weight.
+        for (index, animation) in player.playing_animations_mut() {
+            let mut weight = 1.0;
+            for transition in animation_transitions.transitions.iter() {
+                if transition.from == *index {
+                    weight = transition.current_weight;
+                    break;
+                }
+                if transition.to == *index {
+                    weight -= transition.current_weight;
+                }
             }
+            animation.set_weight(weight.max(0.0));
         }
     }
 }
@@ -255,7 +254,7 @@ pub fn expire_completed_transitions(
         animation_transitions.transitions.retain(|transition| {
             let expire = transition.current_weight <= 0.0;
             if expire {
-                player.stop(transition.animation);
+                player.stop(transition.from);
             }
             !expire
         });
@@ -855,13 +854,14 @@ fn play_animations(
                 return;
             };
 
-            transition.play(
+            transition.transition(
                 &mut animation_player,
+                *from_animation_index,
                 *animation_index,
                 Duration::from_secs_f32(duration),
             )
         } else {
-            transition.play(&mut animation_player, *animation_index, Duration::ZERO)
+            transition.play(&mut animation_player, *animation_index)
         };
 
         if active_animation.is_finished() || animation.restart {

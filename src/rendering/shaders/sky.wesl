@@ -32,13 +32,13 @@ fn fragment(
     let position = normalize(in.world_position.xyz - view.world_position.xyz);
 
     var color = background(DAY_COLOR, position);
-    color = layer(color, twilight(position));
+    color = paint(color, twilight(position));
 
     if position.y > HORIZON {
         let sky_direction = rotate_z(position, -sun_angle());
-        color = layer(color, stars(sky_direction));
-        color = layer(color, sun(sky_direction));
-        color = layer(color, moon(sky_direction));
+        color = paint(color, stars(sky_direction));
+        color = paint(color, sun(sky_direction));
+        color = paint(color, moon(sky_direction));
     }
 
     color = mix(color, background(OVERCAST_COLOR, position), overcast());
@@ -54,7 +54,7 @@ fn fragment(
     return vec4(color, 1.0);
 }
 
-fn layer(background: vec3<f32>, foreground: vec4<f32>) -> vec3<f32> {
+fn paint(background: vec3<f32>, foreground: vec4<f32>) -> vec3<f32> {
     return mix(background, foreground.rgb, foreground.a);
 }
 
@@ -64,16 +64,16 @@ fn background(day_color: vec3<f32>, position: vec3<f32>) -> vec3<f32> {
 }
 
 fn stars(sky_direction: vec3<f32>) -> vec4<f32> {
-    // Nothing to draw during the day
     let visibility = 1.0 - smoothstep(-0.5, -0.1, sun_height());
     if visibility <= 0.0 {
+        // Nothing to draw during the day
         return vec4(0.0);
     }
 
     let side = dir_to_cube_uv(sky_direction);
 
-    // Section the face into a grid where each cells holds <= 1 star.
-    // Let's us only check for the star of the cell we are looking at.
+    // Section the face into a grid where each cell holds <= 1 star.
+    // Lets us only check for the star of the cell we are looking at.
     let cell = min(floor(side.uv * STAR_CELLS), vec2(STAR_CELLS - 1.0));
     var seed = u32((f32(side.face) * STAR_CELLS + cell.y) * STAR_CELLS + cell.x);
     let chance = rand_f(&seed);
@@ -185,6 +185,9 @@ fn trace_cube(view_direction: vec3<f32>, center: vec3<f32>, rotation: vec2<f32>)
     return hit;
 }
 
+// Computing the actual distance to the cube would take iteration I think so we
+// do this inaccurate measurement instead. Also makes for a nice effect where
+// streaks come out from the corners of the sun.
 fn distance_to_cube(view_direction: vec3<f32>, center: vec3<f32>, rotation: vec2<f32>) -> f32 {
     if dot(view_direction, center) < 0.0 {
         return length(center);
