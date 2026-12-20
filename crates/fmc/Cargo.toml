@@ -29,6 +29,7 @@ bevy_log = "0.20.1"
 bevy_platform = { version = "0.20.1", default-features = false, features = ["std"] }
 
 gltf = "1.4.1"
+indexmap = "2.15.0"
 once_cell = "1.21.4"
 
 [lints]

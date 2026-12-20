@@ -14,7 +14,7 @@ use crate::{
     players::Player,
     prelude::*,
     world::{
-        ChunkPosition, RenderDistance, TickSchedule, WorldMap,
+        BlockTicks, ChunkPosition, RenderDistance, WorldMap,
         chunk::{Chunk, ChunkFace},
     },
 };
@@ -381,7 +381,7 @@ fn handle_chunk_loading_tasks(
     mut commands: Commands,
     net: Res<Server>,
     spawn_functions: Res<BlockSpawnFunctions>,
-    mut tick_schedule: ResMut<TickSchedule>,
+    mut block_ticks: ResMut<BlockTicks>,
     mut world_map: ResMut<WorldMap>,
     chunk_subscriptions: Res<ChunkSubscriptions>,
     mut subscription_triggers: Query<&mut SubscriptionTrigger>,
@@ -470,19 +470,16 @@ fn handle_chunk_loading_tasks(
 
             let blocks = BlockRegistry::get();
             for (index, block_id) in chunk.blocks.iter().enumerate() {
-                if tick_schedule.is_registered(*block_id) {
-                    let block_position =
-                        BlockPosition::from(new_chunk_position) + BlockPosition::from(index);
-                    tick_schedule.block_loaded(block_position, *block_id);
-                }
+                let block_position =
+                    BlockPosition::from(new_chunk_position) + BlockPosition::from(index);
+
+                block_ticks.schedule_on_spawn(block_position, *block_id);
 
                 let block_config = blocks.get_config(block_id);
                 let spawn_function = spawn_functions.get(block_id);
                 if spawn_function.is_some() || block_config.model.is_some() {
                     let mut entity_commands = commands.spawn_empty();
 
-                    let block_position =
-                        BlockPosition::from(new_chunk_position) + BlockPosition::from(index);
                     entity_commands.insert(block_position);
 
                     if let Some(function) = spawn_function {

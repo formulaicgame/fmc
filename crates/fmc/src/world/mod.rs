@@ -22,18 +22,18 @@ use crate::{
     transform::TransformSystems,
 };
 
+mod block_ticks;
 pub mod chunk;
 mod chunk_manager;
 mod map;
 mod terrain_generation;
-mod ticks;
 
+pub use block_ticks::{AddBlockTick, BlockTick, BlockTicks, TickMode};
 pub use chunk_manager::{
     ChunkLoadEvent, ChunkSubscriptionEvent, ChunkSubscriptions, ChunkUnloadEvent,
 };
 pub use map::WorldMap;
 pub use terrain_generation::{Surface, TerrainFeature, TerrainGenerator};
-pub use ticks::{ScheduledTick, TickSchedule};
 
 pub struct WorldPlugin;
 impl Plugin for WorldPlugin {
@@ -43,7 +43,7 @@ impl Plugin for WorldPlugin {
             .init_resource::<Messages<BlockUpdate>>()
             .add_message::<ChangedBlockEvent>()
             .add_plugins(chunk_manager::ChunkManagerPlugin)
-            .add_plugins(ticks::TicksPlugin)
+            .add_plugins(block_ticks::BlockTicksPlugin)
             .add_systems(
                 Update,
                 (
@@ -211,7 +211,6 @@ fn handle_block_updates(
     mut commands: Commands,
     net: Res<Server>,
     spawn_functions: Res<BlockSpawnFunctions>,
-    mut tick_schedule: ResMut<TickSchedule>,
     mut world_map: ResMut<WorldMap>,
     chunk_subsriptions: Res<chunk_manager::ChunkSubscriptions>,
     mut block_events: ResMut<Messages<BlockUpdate>>,
@@ -243,8 +242,6 @@ fn handle_block_updates(
 
                 let prev_block = chunk.set_block(block_index, block_id);
                 let prev_block_state = chunk.set_block_state(block_index, block_state);
-
-                tick_schedule.block_changed(position, prev_block, block_id);
 
                 if let BlockUpdate::Replace { block_data, .. } = &event {
                     if let Some(old_entity) = chunk.block_entities.remove(&block_index) {

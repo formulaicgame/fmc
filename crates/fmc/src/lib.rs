@@ -48,6 +48,7 @@ pub mod prelude {
     pub use crate::contact::AddBlockContact;
     pub use crate::plugins::AddPluginMessage;
     pub use crate::transform::prelude::*;
+    pub use crate::world::AddBlockTick;
     pub use bevy_app::prelude::*;
     pub use bevy_derive::{Deref, DerefMut};
     pub use bevy_ecs::prelude::*;
