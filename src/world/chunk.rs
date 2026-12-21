@@ -1,11 +1,10 @@
-use std::collections::HashMap;
 use std::ops::{Index, IndexMut};
 
-use bevy::prelude::*;
+use bevy::{platform::collections::HashMap, prelude::*};
 
 use crate::blocks::{BlockId, BlockState};
 
-use super::BlockPosition;
+use super::{BlockPosition, ChunkPosition, WorldMap};
 
 #[derive(Component)]
 pub struct ChunkMarker;
@@ -63,7 +62,7 @@ impl Chunk {
     }
 
     pub fn remove_block_state(&mut self, block_index: &usize) {
-        self.block_state.remove(&block_index);
+        self.block_state.remove(block_index);
     }
 
     pub fn get_block_state(&self, x: usize, y: usize, z: usize) -> Option<BlockState> {
@@ -73,6 +72,80 @@ impl Chunk {
 
     pub fn iter_blocks(&self) -> std::iter::Enumerate<std::slice::Iter<'_, BlockId>> {
         self.blocks.iter().enumerate()
+    }
+}
+
+/// Larger chunk containing both the chunk and the immediate blocks around it.
+pub struct ExpandedChunk {
+    blocks: Vec<Option<BlockId>>,
+    block_state: HashMap<usize, BlockState>,
+}
+
+impl ExpandedChunk {
+    const SIZE: usize = Chunk::SIZE + 2;
+
+    // TODO: Copying the adjacent chunks wholesale instead of extracting the shell is about 3x
+    // faster but performs 30% worse in the mesher. I don't know which is worse.
+    pub fn new(world_map: &WorldMap, position: ChunkPosition) -> Self {
+        const LAST: usize = Chunk::SIZE - 1;
+        const END: usize = Chunk::SIZE + 1;
+
+        let center = world_map.get_chunk(&position).unwrap();
+        let mut blocks = vec![None; Self::SIZE.pow(3)];
+
+        for x in 0..Chunk::SIZE {
+            for z in 0..Chunk::SIZE {
+                for y in 0..Chunk::SIZE {
+                    blocks[Self::index([x + 1, y + 1, z + 1])] = Some(center[[x, y, z]]);
+                }
+            }
+        }
+
+        for face in [
+            ChunkFace::Top,
+            ChunkFace::Bottom,
+            ChunkFace::Right,
+            ChunkFace::Left,
+            ChunkFace::Front,
+            ChunkFace::Back,
+        ] {
+            let Some(chunk) = world_map.get_chunk(&position.offset(face)) else {
+                continue;
+            };
+
+            for a in 0..Chunk::SIZE {
+                for b in 0..Chunk::SIZE {
+                    let (to, from) = match face {
+                        ChunkFace::Top => ([a + 1, END, b + 1], [a, 0, b]),
+                        ChunkFace::Bottom => ([a + 1, 0, b + 1], [a, LAST, b]),
+                        ChunkFace::Right => ([END, a + 1, b + 1], [0, a, b]),
+                        ChunkFace::Left => ([0, a + 1, b + 1], [LAST, a, b]),
+                        ChunkFace::Front => ([a + 1, b + 1, END], [a, b, 0]),
+                        ChunkFace::Back => ([a + 1, b + 1, 0], [a, b, LAST]),
+                        ChunkFace::None => unreachable!(),
+                    };
+                    blocks[Self::index(to)] = Some(chunk[from]);
+                }
+            }
+        }
+
+        Self {
+            blocks,
+            block_state: center.block_state.clone(),
+        }
+    }
+
+    fn index([x, y, z]: [usize; 3]) -> usize {
+        (x * Self::SIZE + z) * Self::SIZE + y
+    }
+
+    pub fn get_block(&self, x: usize, y: usize, z: usize) -> Option<BlockId> {
+        self.blocks[Self::index([x, y, z])]
+    }
+
+    pub fn get_block_state(&self, x: usize, y: usize, z: usize) -> Option<BlockState> {
+        let index = (x - 1) << 8 | (z - 1) << 4 | (y - 1);
+        self.block_state.get(&index).copied()
     }
 }
 

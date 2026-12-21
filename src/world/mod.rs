@@ -9,7 +9,7 @@ mod chunk_manager;
 mod height_map;
 mod world_map;
 
-pub use chunk::{Chunk, ChunkFace};
+pub use chunk::{Chunk, ChunkFace, ExpandedChunk};
 pub use chunk_manager::NewChunkEvent;
 pub use height_map::HeightMap;
 pub use world_map::WorldMap;

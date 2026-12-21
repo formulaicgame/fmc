@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use std::collections::{HashSet, VecDeque};
 
 use bevy::{
     asset::RenderAssetUsages,
@@ -8,12 +8,16 @@ use bevy::{
     tasks::{AsyncComputeTaskPool, Task, futures_lite::future},
 };
 use fmc_protocol::messages;
+use smallvec::SmallVec;
 
 use crate::{
-    blocks::{BlockFace, BlockId, BlockState, Blocks, QuadPrimitive},
+    blocks::{BlockFace, BlockState, Blocks, QuadPrimitive},
     game_state::GameState,
     rendering::materials::BlockMaterial,
-    world::{Chunk, ChunkFace, ChunkPosition, NewChunkEvent, Origin, WorldMap},
+    world::{
+        BlockPosition, Chunk, ChunkFace, ChunkPosition, ExpandedChunk, NewChunkEvent, Origin,
+        WorldMap,
+    },
 };
 
 use super::RenderSet;
@@ -24,36 +28,72 @@ pub(super) struct ChunkMeshPlugin;
 
 impl Plugin for ChunkMeshPlugin {
     fn build(&self, app: &mut App) {
-        app.add_message::<ChunkMeshEvent>();
+        app.init_resource::<MeshQueue>();
         app.add_systems(
             Update,
-            (
-                send_mesh_events,
-                mesh_system,
-                ApplyDeferred,
-                handle_mesh_tasks,
-            )
-                .chain()
+            mesh_chunks
                 .in_set(RenderSet::Mesh)
                 .run_if(in_state(GameState::Playing)),
         );
+        app.add_systems(OnEnter(GameState::Launcher), cleanup);
     }
 }
 
-// TODO: Don't rebuild surrounding chunks unless a block at the edge of the chunk has changed.
-fn send_mesh_events(
+fn cleanup(mut queue: ResMut<MeshQueue>) {
+    *queue = MeshQueue::default();
+}
+
+#[derive(Resource, Default)]
+struct MeshQueue {
+    // The chunks that are within a chunk distance of the player
+    near: HashSet<ChunkPosition>,
+    // Chunks waiting to get meshed
+    waiting: VecDeque<ChunkPosition>,
+    is_waiting: HashSet<ChunkPosition>,
+    // Chunks currently being meshed
+    in_progress: Vec<MeshTask>,
+}
+
+struct MeshTask {
+    position: ChunkPosition,
+    task: Task<Vec<(Handle<BlockMaterial>, Mesh)>>,
+}
+
+impl MeshQueue {
+    fn push(&mut self, position: ChunkPosition, origin: &Origin) {
+        let is_near = (position - origin.0)
+            .abs()
+            .cmple(IVec3::splat(Chunk::SIZE as i32))
+            .all();
+
+        if is_near {
+            self.near.insert(position);
+        } else if self.is_waiting.insert(position) {
+            self.waiting.push_back(position);
+        }
+    }
+
+    fn pop(&mut self) -> Option<ChunkPosition> {
+        let position = self.waiting.pop_front()?;
+        self.is_waiting.remove(&position);
+        Some(position)
+    }
+}
+
+fn mesh_chunks(
+    mut commands: Commands,
+    origin: Res<Origin>,
+    world_map: Res<WorldMap>,
+    blocks: Res<Blocks>,
+    mut meshes: ResMut<Assets<Mesh>>,
+    mut queue: ResMut<MeshQueue>,
     mut new_chunks: MessageReader<NewChunkEvent>,
     mut block_updates: MessageReader<messages::BlockUpdates>,
-    mut mesh_events: MessageWriter<ChunkMeshEvent>,
 ) {
-    let mut positions = HashSet::new();
+    let queue = &mut *queue;
 
-    for chunk_position in new_chunks.read().map(|event| event.position).chain(
-        block_updates
-            .read()
-            .map(|update| ChunkPosition::from(update.chunk_position)),
-    ) {
-        positions.insert(chunk_position);
+    for new_chunk in new_chunks.read() {
+        queue.push(new_chunk.position, &origin);
         for face in [
             ChunkFace::Top,
             ChunkFace::Bottom,
@@ -62,111 +102,116 @@ fn send_mesh_events(
             ChunkFace::Front,
             ChunkFace::Back,
         ] {
-            positions.insert(chunk_position.offset(face));
+            queue.push(new_chunk.position.offset(face), &origin);
         }
     }
 
-    for chunk_position in positions {
-        mesh_events.write(ChunkMeshEvent { chunk_position });
+    for block_update in block_updates.read() {
+        let chunk_position = ChunkPosition::from(block_update.chunk_position);
+        queue.push(chunk_position, &origin);
+
+        for (index, _, _) in block_update.blocks.iter() {
+            const LAST: i32 = Chunk::SIZE as i32 - 1;
+            let block_position = BlockPosition::from(*index);
+
+            for (is_edge, face) in [
+                (block_position.y == LAST, ChunkFace::Top),
+                (block_position.y == 0, ChunkFace::Bottom),
+                (block_position.x == LAST, ChunkFace::Right),
+                (block_position.x == 0, ChunkFace::Left),
+                (block_position.z == LAST, ChunkFace::Front),
+                (block_position.z == 0, ChunkFace::Back),
+            ] {
+                if is_edge {
+                    queue.push(chunk_position.offset(face), &origin);
+                }
+            }
+        }
     }
-}
 
-// Sent whenever we want to redraw a chunk
-#[derive(Message)]
-pub struct ChunkMeshEvent {
-    /// Position of the chunk.
-    pub chunk_position: ChunkPosition,
-}
+    // Mesh near chunks (3x3x3) on the main thread so the player doesn't experience any stutter.
+    for position in queue.near.drain() {
+        let Some(chunk_entity) = world_map
+            .get_chunk(&position)
+            .and_then(|chunk| chunk.entity())
+        else {
+            continue;
+        };
 
-#[derive(Component)]
-struct ChunkMeshTask {
-    position: ChunkPosition,
-    task: Task<Vec<(Handle<BlockMaterial>, Mesh)>>,
-}
+        queue
+            .in_progress
+            .retain(|mesh_task| mesh_task.position != position);
 
-/// Launches new mesh tasks when chunks change.
-fn mesh_system(
-    mut commands: Commands,
-    origin: Res<Origin>,
-    world_map: Res<WorldMap>,
-    blocks: Res<Blocks>,
-    mut mesh_events: MessageReader<ChunkMeshEvent>,
-) {
+        let expanded_chunk = ExpandedChunk::new(&world_map, position);
+        let chunk_meshes = future::block_on(build_mesh(blocks.clone(), expanded_chunk));
+
+        commands
+            .entity(chunk_entity)
+            // Remove old meshes
+            .despawn_related::<Children>()
+            .with_children(|parent| {
+                for (material_handle, mesh) in chunk_meshes.into_iter() {
+                    parent.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material_handle)));
+                }
+            });
+    }
+
+    // Drain the launched meshing tasks
+    queue.in_progress.retain_mut(|mesh_task| {
+        let Some(chunk_meshes) = future::block_on(future::poll_once(&mut mesh_task.task)) else {
+            return true;
+        };
+
+        let Some(chunk_entity) = world_map
+            .get_chunk(&mesh_task.position)
+            .and_then(|chunk| chunk.entity())
+        else {
+            return false;
+        };
+
+        commands
+            .entity(chunk_entity)
+            .despawn_related::<Children>()
+            .with_children(|parent| {
+                for (material_handle, mesh) in chunk_meshes.into_iter() {
+                    parent.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material_handle)));
+                }
+            });
+
+        false
+    });
+
     let thread_pool = AsyncComputeTaskPool::get();
 
-    for event in mesh_events.read() {
-        match world_map.get_chunk(&event.chunk_position) {
-            Some(chunk) => {
-                let Some(chunk_entity) = chunk.entity() else {
-                    continue;
-                };
-
-                let expanded_chunk = world_map.get_expanded_chunk(event.chunk_position);
-
-                let task = if (event.chunk_position - origin.0)
-                    .abs()
-                    .cmple(IVec3::splat(Chunk::SIZE as i32))
-                    .all()
-                {
-                    // Chunks that are close get meshed on main thread to minimize visual latency. A
-                    // task can take several frames to execute in scheduling alone.
-                    let result = future::block_on(build_mesh(blocks.clone(), expanded_chunk));
-                    thread_pool.spawn(async { result })
-                } else {
-                    thread_pool.spawn(build_mesh(blocks.clone(), expanded_chunk))
-                };
-                commands.entity(chunk_entity).insert(ChunkMeshTask {
-                    position: event.chunk_position,
-                    task,
-                });
-            }
-            None => {
-                //panic!("Tried to mesh a nonexistent chunk.");
-            }
+    // TODO: Own mesh infrastructure? Bevy patch?
+    //
+    // Bevy's allocate_and_free_meshes is extremely slow when there's more than one mesh attribute.
+    // See: https://github.com/bevyengine/bevy/issues/17000
+    // To avoid this, we limit the number of meshes that can be added per update so it at least fits
+    // within 144hz.
+    while queue.in_progress.len() < 10
+        && let Some(position) = queue.pop()
+    {
+        if world_map
+            .get_chunk(&position)
+            .is_none_or(|chunk| chunk.entity().is_none())
+        {
+            continue;
         }
-    }
 
-    //if *target > 20000 {
-    //    let mut bins = HashMap::new();
-    //    for (_, value) in count.iter() {
-    //        bins.entry(*value).or_insert(0).add_assign(1);
-    //    }
-    //    bins.retain(|_, value| {
-    //        if *value > 1 {
-    //            true
-    //        } else {
-    //            false
-    //        }
-    //    });
-    //    dbg!(bins);
-    //    panic!();
-    //}
-}
+        let expanded_chunk = ExpandedChunk::new(&world_map, position);
+        let mesh_task = MeshTask {
+            position,
+            task: thread_pool.spawn(build_mesh(blocks.clone(), expanded_chunk)),
+        };
 
-fn handle_mesh_tasks(
-    mut commands: Commands,
-    mut meshes: ResMut<Assets<Mesh>>,
-    mut chunk_meshes: Query<(Entity, &mut ChunkMeshTask)>,
-) {
-    let mut count = 0;
-    for (entity, mut task) in chunk_meshes.iter_mut() {
-        if let Some(chunk_meshes) = future::block_on(future::poll_once(&mut task.task)) {
-            commands
-                .entity(entity)
-                // Remove old meshes
-                .despawn_related::<Children>()
-                .remove::<ChunkMeshTask>()
-                .with_children(|parent| {
-                    for (material_handle, mesh) in chunk_meshes.into_iter() {
-                        count += 1;
-                        parent.spawn((Mesh3d(meshes.add(mesh)), MeshMaterial3d(material_handle)));
-                    }
-                });
-            // Bevy's allocate_and_free_meshes uses too much of the frame time if we commit too many
-            // meshes per frame.
-            if count > 10 {
-                return;
-            }
+        match queue
+            .in_progress
+            .iter_mut()
+            .find(|other| other.position == position)
+        {
+            Some(replaced) => *replaced = mesh_task,
+            None => queue.in_progress.push(mesh_task),
         }
     }
 }
@@ -231,11 +276,11 @@ impl MeshBuilder {
 }
 
 async fn build_mesh(blocks: Blocks, chunk: ExpandedChunk) -> Vec<(Handle<BlockMaterial>, Mesh)> {
-    let mut mesh_builders = HashMap::new();
+    let mut mesh_builders: SmallVec<[(Handle<BlockMaterial>, MeshBuilder); 4]> = SmallVec::new();
 
     for x in 1..Chunk::SIZE + 1 {
-        for y in 1..Chunk::SIZE + 1 {
-            for z in 1..Chunk::SIZE + 1 {
+        for z in 1..Chunk::SIZE + 1 {
+            for y in 1..Chunk::SIZE + 1 {
                 let block_id = chunk.get_block(x, y, z).unwrap();
 
                 let block_config = blocks.get_config(block_id);
@@ -247,16 +292,15 @@ async fn build_mesh(blocks: Blocks, chunk: ExpandedChunk) -> Vec<(Handle<BlockMa
 
                 let block_state = chunk.get_block_state(x, y, z).unwrap_or_default();
 
-                let builder =
-                    if let Some(builder) = mesh_builders.get_mut(&block_config.material_handle) {
-                        builder
-                    } else {
+                let builder_index = mesh_builders
+                    .iter()
+                    .position(|(material, _)| *material == block_config.material_handle)
+                    .unwrap_or_else(|| {
                         mesh_builders
-                            .insert(block_config.material_handle.clone(), MeshBuilder::default());
-                        mesh_builders
-                            .get_mut(&block_config.material_handle)
-                            .unwrap()
-                    };
+                            .push((block_config.material_handle.clone(), MeshBuilder::default()));
+                        mesh_builders.len() - 1
+                    });
+                let builder = &mut mesh_builders[builder_index].1;
 
                 for quad in &block_config.quads {
                     if let Some(cull_face) = quad.cull_face {
@@ -304,79 +348,4 @@ async fn build_mesh(blocks: Blocks, chunk: ExpandedChunk) -> Vec<(Handle<BlockMa
         .collect();
 
     return meshes;
-}
-
-// TODO: This used to store 2d arrays for the surrounding chunks, but changed to Chunk's to
-// have access to block state while rendering. After changing though it looks to me like it renders
-// slower (not actually sure). How can this be? Constructing the arrays must surely be way more
-// expensive! Maybe it's because of having to map the option every time it's accessing a block.
-// Might be worth testing just storing the blocks as a vec instead of the Chunk struct, empty
-// vecs for chunks that don't exist.
-// See commit 'b5d40b1' for array layout
-//
-/// Larger chunk containing both the chunk and the immediate blocks around it.
-pub struct ExpandedChunk {
-    pub center: Chunk,
-    pub top: Option<Chunk>,
-    pub bottom: Option<Chunk>,
-    pub right: Option<Chunk>,
-    pub left: Option<Chunk>,
-    pub front: Option<Chunk>,
-    pub back: Option<Chunk>,
-}
-
-impl ExpandedChunk {
-    fn get_block(&self, x: usize, y: usize, z: usize) -> Option<BlockId> {
-        if x == 0 {
-            return self.left.as_ref().map(|chunk| chunk[[15, y - 1, z - 1]]);
-        } else if x == 17 {
-            return self.right.as_ref().map(|chunk| chunk[[0, y - 1, z - 1]]);
-        } else if y == 0 {
-            return self.bottom.as_ref().map(|chunk| chunk[[x - 1, 15, z - 1]]);
-        } else if y == 17 {
-            return self.top.as_ref().map(|chunk| chunk[[x - 1, 0, z - 1]]);
-        } else if z == 0 {
-            return self.back.as_ref().map(|chunk| chunk[[x - 1, y - 1, 15]]);
-        } else if z == 17 {
-            return self.front.as_ref().map(|chunk| chunk[[x - 1, y - 1, 0]]);
-        } else {
-            return Some(self.center[[x - 1, y - 1, z - 1]]);
-        }
-    }
-
-    fn get_block_state(&self, x: usize, y: usize, z: usize) -> Option<BlockState> {
-        if x == 0 {
-            return self
-                .left
-                .as_ref()
-                .and_then(|chunk| chunk.get_block_state(15, y - 1, z - 1));
-        } else if x == 17 {
-            return self
-                .right
-                .as_ref()
-                .and_then(|chunk| chunk.get_block_state(0, y - 1, z - 1));
-        } else if y == 0 {
-            return self
-                .bottom
-                .as_ref()
-                .and_then(|chunk| chunk.get_block_state(x - 1, 15, z - 1));
-        } else if y == 17 {
-            return self
-                .top
-                .as_ref()
-                .and_then(|chunk| chunk.get_block_state(x - 1, 0, z - 1));
-        } else if z == 0 {
-            return self
-                .back
-                .as_ref()
-                .and_then(|chunk| chunk.get_block_state(x - 1, y - 1, 15));
-        } else if z == 17 {
-            return self
-                .front
-                .as_ref()
-                .and_then(|chunk| chunk.get_block_state(x - 1, y - 1, 0));
-        } else {
-            return self.center.get_block_state(x - 1, y - 1, z - 1);
-        }
-    }
 }

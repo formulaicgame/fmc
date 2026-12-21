@@ -1,7 +1,6 @@
 use bevy::{asset::embedded_asset, prelude::*, shader::load_shader_library};
 
-// TODO: This pub is needed for ExpandedChunk, move the struct to the chunk file and close this off.
-pub mod world;
+mod world;
 
 mod clouds;
 pub mod light_texture;
@@ -32,9 +31,7 @@ impl Plugin for RenderingPlugin {
 }
 
 // The update blocks -> relight -> mesh sequence needs to happen in the same frame for visual
-// responsiveness. Mainly necessary for breaking blocks, where the server will remove both the
-// model for the "breaking" texture and the block the same tick. Delay would cause you to see the
-// block when the breaking texture is gone already, it happens fast, but is visually jarring.
+// responsiveness.
 #[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
 pub enum RenderSet {
     UpdateBlocks,

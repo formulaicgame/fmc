@@ -5,8 +5,7 @@ use bevy::prelude::*;
 use crate::{
     blocks::{BlockFace, BlockId, BlockState, Blocks},
     game_state::GameState,
-    rendering::world::ExpandedChunk,
-    world::{BlockPosition, ChunkFace, ChunkPosition, chunk::Chunk},
+    world::{BlockPosition, ChunkPosition, chunk::Chunk},
 };
 
 pub struct WorldMapPlugin;
@@ -118,7 +117,7 @@ impl WorldMap {
         }
     }
 
-    /// Find which block the transform is looking at, if any.
+    // Find which block the transform is looking at, if any.
     // pub fn raycast_to_block(
     //     &self,
     //     transform: &Transform,
@@ -210,20 +209,4 @@ impl WorldMap {
     //     }
     //     return None;
     // }
-
-    // Given a chunk position, returns the blocks in that chunk as well as the blocks one past the
-    // edge on all sides.
-    pub fn get_expanded_chunk(&self, position: ChunkPosition) -> ExpandedChunk {
-        let adjacent = |face| self.get_chunk(&position.offset(face)).cloned();
-
-        return ExpandedChunk {
-            center: self.get_chunk(&position).unwrap().clone(),
-            top: adjacent(ChunkFace::Top),
-            bottom: adjacent(ChunkFace::Bottom),
-            right: adjacent(ChunkFace::Right),
-            left: adjacent(ChunkFace::Left),
-            front: adjacent(ChunkFace::Front),
-            back: adjacent(ChunkFace::Back),
-        };
-    }
 }
