@@ -1,5 +1,5 @@
 use bevy::{
-    asset::Handle,
+    asset::{Handle, uuid_handle},
     image::Image,
     mesh::MeshVertexBufferLayoutRef,
     pbr::{MaterialPipeline, MaterialPipelineKey},
@@ -8,6 +8,11 @@ use bevy::{
     render::{render_resource::*, storage::ShaderBuffer},
     shader::ShaderRef,
 };
+
+use crate::assets::particles::Billboard;
+
+pub const PARTICLE_INSTANCES: Handle<ShaderBuffer> =
+    uuid_handle!("0f73ae6c-990d-44e6-851e-c6d0177bf674");
 
 const PARTICLE_SHADER: &str = "embedded://fmc/rendering/shaders/particles.wesl";
 
@@ -23,7 +28,7 @@ impl Plugin for ParticleMaterialPlugin {
 pub struct ParticleMaterial {
     #[texture(1, dimension = "2d_array")]
     #[sampler(2)]
-    pub texture: Handle<Image>,
+    pub texture: Option<Handle<Image>>,
 
     /// 3d texture holding the light level of every block.
     #[texture(3, dimension = "3d")]
@@ -35,6 +40,44 @@ pub struct ParticleMaterial {
 
     /// The world's chunk origin
     pub origin: IVec3,
+
+    /// How many textures the layers of the texture are split between, each particle picks one
+    pub texture_count: u32,
+
+    /// For each particle spawned, render it with a smaller section of the texture. Measured in
+    /// 1/16 units, first element is minimum amount, last is max
+    pub random_uv: Option<UVec2>,
+
+    /// How the particle is rotated to face the camera
+    pub billboard: Billboard,
+
+    /// Don't adjust the color brightness based on light level
+    pub unlit: bool,
+
+    /// Maximum rotation speed in radians per second, in either direction
+    pub spin: f32,
+
+    /// Duration the texture's frames are spread over, the particle's lifetime if not set
+    pub animation_duration: Option<f32>,
+
+    /// Distances from the camera where the particle starts fading and where it is invisible
+    pub fade_distance: Option<Vec2>,
+}
+
+impl ParticleMaterial {
+    /// Copy of the material that uses another texture. Returns None if the layers of the texture
+    /// can't be split evenly between the material's texture count.
+    pub fn with_texture(&self, texture: &Handle<Image>, images: &Assets<Image>) -> Option<Self> {
+        let size = images.get(texture)?.texture_descriptor.size;
+        if size.depth_or_array_layers % self.texture_count != 0 {
+            return None;
+        }
+
+        Some(Self {
+            texture: Some(texture.clone()),
+            ..self.clone()
+        })
+    }
 }
 
 impl Material for ParticleMaterial {
@@ -80,12 +123,26 @@ impl Material for ParticleMaterial {
 #[derive(Clone, Default, ShaderType)]
 struct ParticleMaterialUniform {
     origin: IVec3,
+    texture_count: u32,
+    random_uv: UVec2,
+    billboard: u32,
+    unlit: u32,
+    spin: f32,
+    animation_duration: f32,
+    fade_distance: Vec2,
 }
 
 impl From<&ParticleMaterial> for ParticleMaterialUniform {
     fn from(material: &ParticleMaterial) -> Self {
         Self {
             origin: material.origin,
+            texture_count: material.texture_count,
+            random_uv: material.random_uv.unwrap_or(UVec2::ZERO),
+            billboard: material.billboard as u32,
+            unlit: material.unlit as u32,
+            spin: material.spin,
+            animation_duration: material.animation_duration.unwrap_or(0.0),
+            fade_distance: material.fade_distance.unwrap_or(Vec2::ZERO),
         }
     }
 }

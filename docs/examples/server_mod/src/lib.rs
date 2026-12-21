@@ -40,7 +40,7 @@ fn barf(particles: ParticleSpawner, players: Query<(&Transform, &Camera), With<P
         let forward = camera.forward();
 
         particles.spawn(
-            ParticleEffect::new("barf", ["blocks/grass_top.png"]),
+            ParticleEffect::new("barf").with_texture("blocks/grass_top.png"),
             Transform::from_translation(camera_position + forward),
         );
     }

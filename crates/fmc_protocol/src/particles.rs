@@ -12,8 +12,8 @@ pub struct ParticleEffect {
     pub rotation: Quat,
     /// Scale applied to the spawned particles' final size
     pub scale: Vec3,
-    /// Paths to the textures each particle picks from, relative to "textures/"
-    pub textures: Vec<String>,
+    /// Path to a texture that replaces the one in the effect's material, relative to "textures/"
+    pub texture: Option<String>,
     /// Tint
     pub color: Vec4,
 }
@@ -32,16 +32,12 @@ pub struct Particle {
     pub position: DVec3,
     /// Dimensions of the particle
     pub scale: Vec3,
-    /// Path to the texture, relative to "textures/"
-    pub texture: String,
+    /// Name of the particle material
+    pub material: String,
+    /// Path to a texture that replaces the one in the material, relative to "textures/"
+    pub texture: Option<String>,
     /// Tint
     pub color: Vec4,
-    /// Duration the textures frames are spread over
-    pub animation_duration: Option<f32>,
-    /// Only billboard around the y axis
-    pub vertical_billboard: bool,
-    /// Don't adjust the color brightness based on light level
-    pub unlit: bool,
 }
 
 #[cfg_attr(feature = "bevy", derive(Message))]
@@ -64,8 +60,8 @@ pub struct ParticleEmitter {
     pub rotation: Quat,
     /// Asset id of the particle effect to spawn
     pub effect: u32,
-    /// Paths to the textures each particle picks from, relative to "textures/"
-    pub textures: Vec<String>,
+    /// Path to a texture that replaces the one in the effect's material, relative to "textures/"
+    pub texture: Option<String>,
     /// Tint
     pub color: Vec4,
     /// Minimum and maximum time in seconds between each time the effect is spawned

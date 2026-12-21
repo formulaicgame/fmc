@@ -87,20 +87,22 @@ impl ParticleEffects {
 #[derive(Clone, Debug)]
 pub struct ParticleEffect {
     name: String,
-    textures: Vec<String>,
+    texture: Option<String>,
     color: Vec4,
 }
 
 impl ParticleEffect {
-    pub fn new(
-        name: impl Into<String>,
-        textures: impl IntoIterator<Item = impl Into<String>>,
-    ) -> Self {
+    pub fn new(name: impl Into<String>) -> Self {
         Self {
             name: name.into(),
-            textures: textures.into_iter().map(Into::into).collect(),
+            texture: None,
             color: Vec4::ONE,
         }
+    }
+
+    pub fn with_texture(mut self, texture: impl Into<String>) -> Self {
+        self.texture = Some(texture.into());
+        self
     }
 
     pub fn with_color(mut self, color: Vec4) -> Self {
@@ -136,7 +138,7 @@ impl<'w> ParticleSpawner<'w> {
                 position: transform.translation,
                 rotation: transform.rotation.as_quat(),
                 scale: transform.scale.as_vec3(),
-                textures: effect.textures,
+                texture: effect.texture,
                 color: effect.color,
             },
         );
@@ -149,8 +151,8 @@ impl<'w> ParticleSpawner<'w> {
 pub struct ParticleEmitter {
     /// Id of the particle effect to spawn
     pub effect: ParticleEffectId,
-    /// Paths to the textures each particle picks from, relative to "textures/"
-    pub textures: Vec<String>,
+    /// Path to a texture that replaces the one in the effect's material, relative to "textures/"
+    pub texture: Option<String>,
     /// Tint
     pub color: Vec4,
     /// Minimum and maximum time in seconds between each time the effect is spawned
@@ -179,7 +181,7 @@ impl ParticleEmitter {
             position: global_transform.translation(),
             rotation: rotation.as_quat(),
             effect: self.effect,
-            textures: self.textures.clone(),
+            texture: self.texture.clone(),
             color: self.color,
             interval: self.interval,
         }
@@ -272,11 +274,9 @@ fn remove_emitters(
 #[derive(Component, Clone, Debug)]
 #[require(Visibility, Transform, ChunkPosition, Observers)]
 pub struct Particle {
-    pub texture: String,
+    pub material: String,
+    pub texture: Option<String>,
     pub color: Vec4,
-    pub animation_duration: Option<f32>,
-    pub vertical_billboard: bool,
-    pub unlit: bool,
 }
 
 impl Particle {
@@ -291,11 +291,9 @@ impl Particle {
             parent_model_id: maybe_parent.map(|parent| parent.parent().index_u32()),
             position: transform.translation,
             scale: transform.scale.as_vec3(),
+            material: self.material.clone(),
             texture: self.texture.clone(),
             color: self.color,
-            animation_duration: self.animation_duration,
-            vertical_billboard: self.vertical_billboard,
-            unlit: self.unlit,
         }
     }
 }

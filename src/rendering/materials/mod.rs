@@ -7,7 +7,7 @@ mod sky_material;
 
 pub use block_material::BlockMaterial;
 pub use model_material::{ModelMaterial, ModelMaterialExtension};
-pub use particle_material::ParticleMaterial;
+pub use particle_material::{PARTICLE_INSTANCES, ParticleMaterial};
 pub use sky_material::SkyMaterial;
 
 use crate::world::Origin;

@@ -10,7 +10,7 @@ use crate::{
         particles::{ParticleEffectAssetId, ParticleEffects, ParticleTextures},
     },
     networking::NetworkClient,
-    rendering::materials::{self, BlockMaterial},
+    rendering::materials::{self, BlockMaterial, ParticleMaterial},
     settings::Settings,
 };
 
@@ -105,6 +105,8 @@ pub fn load_blocks(
     materials: Res<Assets<BlockMaterial>>,
     particle_effects: Res<ParticleEffects>,
     particle_textures: Res<ParticleTextures>,
+    particle_materials: Res<Assets<ParticleMaterial>>,
+    images: Res<Assets<Image>>,
 ) {
     if server_config.block_ids.len() > u16::MAX as usize {
         net.disconnect(&format!(
@@ -200,7 +202,16 @@ pub fn load_blocks(
             } => {
                 let particle_emitters = match particle_emitters
                     .into_iter()
-                    .map(|emitter| emitter.resolve(&name, &particle_effects, &particle_textures))
+                    .map(|emitter| {
+                        emitter.resolve(
+                            &name,
+                            &particle_effects,
+                            &particle_textures,
+                            &particle_materials,
+                            &images,
+                            &asset_server,
+                        )
+                    })
                     .collect::<Result<Vec<_>, _>>()
                 {
                     Ok(emitters) => emitters,
@@ -561,7 +572,7 @@ impl Block {
 #[derive(Debug)]
 pub struct ParticleEmitterConfig {
     pub effect: ParticleEffectAssetId,
-    pub textures: Vec<Handle<Image>>,
+    pub material: Handle<ParticleMaterial>,
     pub color: Vec4,
     pub interval: [f32; 2],
     pub offset: Vec3,
@@ -571,7 +582,7 @@ pub struct ParticleEmitterConfig {
 #[derive(Deserialize)]
 struct ParticleEmitterJson {
     effect: String,
-    textures: Vec<String>,
+    texture: Option<String>,
     #[serde(default = "ParticleEmitterJson::default_color")]
     color: Vec4,
     interval: [f32; 2],
@@ -595,6 +606,9 @@ impl ParticleEmitterJson {
         block_name: &str,
         particle_effects: &ParticleEffects,
         particle_textures: &ParticleTextures,
+        particle_materials: &Assets<ParticleMaterial>,
+        images: &Assets<Image>,
+        asset_server: &AssetServer,
     ) -> Result<ParticleEmitterConfig, String> {
         let Some(effect) = particle_effects.get_id_by_name(&self.effect) else {
             return Err(format!(
@@ -604,8 +618,8 @@ impl ParticleEmitterJson {
             ));
         };
 
-        let mut textures = Vec::with_capacity(self.textures.len());
-        for name in &self.textures {
+        let mut material = particle_effects.get(effect).unwrap().material.clone();
+        if let Some(name) = &self.texture {
             let Some(texture) = particle_textures.get(name) else {
                 return Err(format!(
                     "Misconfigured assets: the particle emitter of block '{}' uses the texture \
@@ -613,7 +627,19 @@ impl ParticleEmitterJson {
                     block_name, name
                 ));
             };
-            textures.push(texture.clone());
+            let Some(custom_material) = particle_materials
+                .get(&material)
+                .unwrap()
+                .with_texture(texture, images)
+            else {
+                return Err(format!(
+                    "Misconfigured assets: the particle emitter of block '{}' uses the texture \
+                    '{}', but its layers can't be divided evenly between the texture count of \
+                    the effect's material.",
+                    block_name, name
+                ));
+            };
+            material = asset_server.add(custom_material);
         }
 
         let [min, max] = self.interval;
@@ -627,7 +653,7 @@ impl ParticleEmitterJson {
 
         Ok(ParticleEmitterConfig {
             effect,
-            textures,
+            material,
             color: self.color,
             interval: self.interval,
             offset: self.offset,

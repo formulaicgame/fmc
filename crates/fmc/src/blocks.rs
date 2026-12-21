@@ -180,18 +180,10 @@ fn load_blocks(
                     );
                 }
 
-                if emitter.textures.is_empty() {
-                    panic!(
-                        "Failed to read block at: {}\nError: the particle emitter needs at least \
-                        one texture",
-                        file_path.display(),
-                    );
-                }
-
                 BlockParticleEmitter {
                     emitter: ParticleEmitter {
                         effect,
-                        textures: emitter.textures.clone(),
+                        texture: emitter.texture.clone(),
                         color: emitter.color,
                         interval: emitter.interval,
                     },
@@ -586,7 +578,7 @@ pub struct BlockParticleEmitter {
 #[derive(Deserialize, Debug)]
 struct ParticleEmitterJson {
     effect: String,
-    textures: Vec<String>,
+    texture: Option<String>,
     #[serde(default = "ParticleEmitterJson::default_color")]
     color: Vec4,
     interval: [f32; 2],

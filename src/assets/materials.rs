@@ -4,11 +4,17 @@ use bevy::{prelude::*, render::render_resource::Face};
 use serde::Deserialize;
 
 use crate::{
-    assets::BlockTextures,
+    assets::{
+        BlockTextures,
+        particles::{Billboard, ParticleTextures},
+    },
     networking::NetworkClient,
     rendering::{
         light_texture::{LIGHT_TEXTURE, LightTexture},
-        materials::{BlockMaterial, ModelMaterial, ModelMaterialExtension},
+        materials::{
+            BlockMaterial, ModelMaterial, ModelMaterialExtension, PARTICLE_INSTANCES,
+            ParticleMaterial,
+        },
     },
     settings::Settings,
     world::Origin,
@@ -16,6 +22,7 @@ use crate::{
 
 const MODEL_MATERIAL_PATH: &str = "server_assets/active/materials/model";
 const BLOCK_MATERIAL_PATH: &str = "server_assets/active/materials/block";
+const PARTICLE_MATERIAL_PATH: &str = "server_assets/active/materials/particle";
 
 #[derive(Resource)]
 pub struct Materials<T: Material + Asset> {
@@ -101,6 +108,34 @@ impl Default for BlockMaterialConfig {
     }
 }
 
+#[derive(Deserialize)]
+#[serde(default)]
+struct ParticleMaterialConfig {
+    texture: Option<String>,
+    texture_count: u32,
+    random_uv: Option<UVec2>,
+    billboard: Billboard,
+    unlit: bool,
+    spin: f32,
+    animation_duration: Option<f32>,
+    fade_distance: Option<Vec2>,
+}
+
+impl Default for ParticleMaterialConfig {
+    fn default() -> Self {
+        Self {
+            texture: None,
+            texture_count: 1,
+            random_uv: None,
+            billboard: Billboard::default(),
+            unlit: false,
+            spin: 0.0,
+            animation_duration: None,
+            fade_distance: None,
+        }
+    }
+}
+
 // Subset of AlphaMode
 #[derive(Deserialize)]
 #[serde(rename_all = "lowercase")]
@@ -133,9 +168,12 @@ pub fn load_materials(
     net: Res<NetworkClient>,
     origin: Res<Origin>,
     block_textures: Res<BlockTextures>,
+    particle_textures: Res<ParticleTextures>,
     asset_server: Res<AssetServer>,
+    images: Res<Assets<Image>>,
     mut block_material_assets: ResMut<Assets<BlockMaterial>>,
     mut model_material_assets: ResMut<Assets<ModelMaterial>>,
+    mut particle_material_assets: ResMut<Assets<ParticleMaterial>>,
 ) {
     match load_model_materials(
         origin.as_ivec3(),
@@ -157,6 +195,19 @@ pub fn load_materials(
         &block_textures,
     ) {
         Ok(block_materials) => commands.insert_resource(block_materials),
+        Err(e) => {
+            net.disconnect(&e);
+            return;
+        }
+    }
+
+    match load_particle_materials(
+        origin.as_ivec3(),
+        &mut particle_material_assets,
+        &particle_textures,
+        &images,
+    ) {
+        Ok(particle_materials) => commands.insert_resource(particle_materials),
         Err(e) => {
             net.disconnect(&e);
             return;
@@ -267,6 +318,114 @@ fn load_model_materials(
                 light_texture: LIGHT_TEXTURE,
                 origin,
             },
+        });
+
+        let name = file_path
+            .file_stem()
+            .unwrap()
+            .to_string_lossy()
+            .into_owned();
+        materials.insert(name, handle);
+    }
+
+    return Ok(materials);
+}
+
+fn load_particle_materials(
+    origin: IVec3,
+    particle_material_assets: &mut Assets<ParticleMaterial>,
+    particle_textures: &ParticleTextures,
+    images: &Assets<Image>,
+) -> Result<Materials<ParticleMaterial>, String> {
+    let mut materials = Materials::default();
+
+    let directory = match std::fs::read_dir(Settings::data_dir().join(PARTICLE_MATERIAL_PATH)) {
+        Ok(dir) => dir,
+        Err(e) => {
+            return Err(format!(
+                "Misconfigured assets: Failed to read from the particle materials directory at '{}'\n\
+                Error: {}",
+                PARTICLE_MATERIAL_PATH, e
+            ));
+        }
+    };
+
+    for dir_entry in directory {
+        let file_path = match dir_entry {
+            Ok(p) => p.path(),
+            Err(e) => {
+                return Err(format!(
+                    "Encountered error reading file entries in directory: {}\n Error: {}",
+                    PARTICLE_MATERIAL_PATH, e
+                ));
+            }
+        };
+
+        let file = match std::fs::File::open(&file_path) {
+            Ok(f) => f,
+            Err(e) => {
+                return Err(format!(
+                    "Failed to open material configuration.\nPath: {}\nError: {}",
+                    file_path.display(),
+                    e
+                ));
+            }
+        };
+
+        let config: ParticleMaterialConfig = match serde_json::from_reader(file) {
+            Ok(c) => c,
+            Err(e) => {
+                return Err(format!(
+                    "Failed to read material configuration, path: {} Error: {}",
+                    file_path.display(),
+                    e
+                ));
+            }
+        };
+
+        let texture = match &config.texture {
+            Some(name) => match particle_textures.get(name) {
+                Some(texture) => Some(texture.clone()),
+                None => {
+                    return Err(format!(
+                        "Misconfigured assets: The particle material at '{}' uses the texture \
+                        '{}', but the texture does not exist.",
+                        file_path.display(),
+                        name
+                    ));
+                }
+            },
+            None => None,
+        };
+
+        let layers = texture
+            .as_ref()
+            .and_then(|texture| images.get(texture))
+            .map_or(1, |image| {
+                image.texture_descriptor.size.depth_or_array_layers
+            });
+        if config.texture_count == 0 || layers % config.texture_count != 0 {
+            return Err(format!(
+                "Misconfigured assets: The particle material at '{}' has a texture count of {}, \
+                but its texture has {} layers, which can't be divided evenly between them.",
+                file_path.display(),
+                config.texture_count,
+                layers
+            ));
+        }
+
+        let handle = particle_material_assets.add(ParticleMaterial {
+            texture,
+            light_texture: LIGHT_TEXTURE,
+            instances: PARTICLE_INSTANCES,
+            origin,
+            texture_count: config.texture_count,
+            random_uv: config.random_uv,
+            billboard: config.billboard,
+            unlit: config.unlit,
+            spin: config.spin,
+            animation_duration: config.animation_duration,
+            fade_distance: config.fade_distance,
         });
 
         let name = file_path

@@ -34,11 +34,13 @@ impl Plugin for AssetPlugin {
         app.add_systems(
             OnEnter(AssetState::Loading),
             (
-                particles::load_particle_effects,
+                particles::load_particle_textures,
                 block_textures::load_block_textures,
                 plugins::load_plugins,
                 ApplyDeferred,
                 materials::load_materials,
+                ApplyDeferred,
+                particles::load_particle_effects,
                 ApplyDeferred,
                 models::load_models,
                 crate::blocks::load_blocks,
