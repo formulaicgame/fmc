@@ -304,15 +304,19 @@ pub fn handle_block_updates(
         };
 
         if chunk.is_uniform() {
-            let entity = commands
-                .spawn((
-                    Transform::from_translation((chunk_position - origin.0).as_vec3()),
-                    Visibility::Visible,
-                    MovesWithOrigin,
-                    ChunkMarker,
-                ))
-                .id();
-            chunk.convert_uniform_to_full(entity);
+            chunk.convert_uniform_to_full();
+
+            if chunk.entity().is_none() {
+                let entity = commands
+                    .spawn((
+                        Transform::from_translation((chunk_position - origin.0).as_vec3()),
+                        Visibility::Visible,
+                        MovesWithOrigin,
+                        ChunkMarker,
+                    ))
+                    .id();
+                chunk.set_entity(entity);
+            }
         }
 
         for (index, block, block_state) in event.blocks.iter() {

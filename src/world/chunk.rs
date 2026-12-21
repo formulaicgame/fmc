@@ -39,18 +39,20 @@ impl Chunk {
         };
     }
 
-    pub fn convert_uniform_to_full(&mut self, entity: Entity) {
+    pub fn convert_uniform_to_full(&mut self) {
         if !self.is_uniform() {
-            // Guards against hanging the chunk entity too
             panic!("Tried to convert a non uniform chunk");
         }
         let block = self.blocks[0];
         self.blocks = vec![block; Chunk::SIZE.pow(3)];
-        self.entity = Some(entity);
     }
 
     pub fn entity(&self) -> Option<Entity> {
         self.entity
+    }
+
+    pub(super) fn set_entity(&mut self, entity: Entity) {
+        self.entity = Some(entity);
     }
 
     pub fn is_uniform(&self) -> bool {
