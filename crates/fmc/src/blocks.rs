@@ -579,7 +579,10 @@ pub struct BlockParticleEmitter {
 struct ParticleEmitterJson {
     effect: String,
     texture: Option<String>,
-    #[serde(default = "ParticleEmitterJson::default_color")]
+    #[serde(
+        default = "ParticleEmitterJson::default_color",
+        deserialize_with = "ParticleEmitterJson::deserialize_color"
+    )]
     color: Vec4,
     interval: [f32; 2],
     #[serde(default = "ParticleEmitterJson::default_offset")]
@@ -593,6 +596,26 @@ impl ParticleEmitterJson {
 
     fn default_offset() -> Vec3 {
         Vec3::splat(0.5)
+    }
+
+    fn deserialize_color<'de, D: serde::Deserializer<'de>>(
+        deserializer: D,
+    ) -> Result<Vec4, D::Error> {
+        fn to_linear(channel: f32) -> f32 {
+            if channel <= 0.04045 {
+                channel / 12.92
+            } else {
+                ((channel + 0.055) / 1.055).powf(2.4)
+            }
+        };
+
+        let srgba = Vec4::deserialize(deserializer)?;
+        Ok(Vec4::new(
+            to_linear(srgba.x),
+            to_linear(srgba.y),
+            to_linear(srgba.z),
+            srgba.w,
+        ))
     }
 }
 

@@ -89,6 +89,7 @@ pub struct ParticleEffect {
     name: String,
     texture: Option<String>,
     color: Vec4,
+    overlay_color: Vec4,
 }
 
 impl ParticleEffect {
@@ -97,6 +98,7 @@ impl ParticleEffect {
             name: name.into(),
             texture: None,
             color: Vec4::ONE,
+            overlay_color: Vec4::ONE,
         }
     }
 
@@ -107,6 +109,11 @@ impl ParticleEffect {
 
     pub fn with_color(mut self, color: Vec4) -> Self {
         self.color = color;
+        self
+    }
+
+    pub fn with_overlay_color(mut self, overlay_color: Vec4) -> Self {
+        self.overlay_color = overlay_color;
         self
     }
 }
@@ -140,6 +147,7 @@ impl<'w> ParticleSpawner<'w> {
                 scale: transform.scale.as_vec3(),
                 texture: effect.texture,
                 color: effect.color,
+                overlay_color: effect.overlay_color,
             },
         );
     }

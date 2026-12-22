@@ -14,8 +14,10 @@ pub struct ParticleEffect {
     pub scale: Vec3,
     /// Path to a texture that replaces the one in the effect's material, relative to "textures/"
     pub texture: Option<String>,
-    /// Tint
+    /// Material base color
     pub color: Vec4,
+    /// Material overlay color
+    pub overlay_color: Vec4,
 }
 
 // TODO: Remove this and replace it with the corresponding features for a model. Added because I

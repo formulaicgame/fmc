@@ -573,7 +573,7 @@ impl Block {
 pub struct ParticleEmitterConfig {
     pub effect: ParticleEffectAssetId,
     pub material: Handle<ParticleMaterial>,
-    pub color: Vec4,
+    pub color: LinearRgba,
     pub interval: [f32; 2],
     pub offset: Vec3,
     pub rotation: Quat,
@@ -584,7 +584,7 @@ struct ParticleEmitterJson {
     effect: String,
     texture: Option<String>,
     #[serde(default = "ParticleEmitterJson::default_color")]
-    color: Vec4,
+    color: Srgba,
     interval: [f32; 2],
     #[serde(default = "ParticleEmitterJson::default_offset")]
     offset: Vec3,
@@ -593,8 +593,8 @@ struct ParticleEmitterJson {
 }
 
 impl ParticleEmitterJson {
-    fn default_color() -> Vec4 {
-        Vec4::ONE
+    fn default_color() -> Srgba {
+        Srgba::WHITE
     }
 
     fn default_offset() -> Vec3 {
@@ -654,7 +654,7 @@ impl ParticleEmitterJson {
         Ok(ParticleEmitterConfig {
             effect,
             material,
-            color: self.color,
+            color: self.color.into(),
             interval: self.interval,
             offset: self.offset,
             rotation: self.rotation.normalize(),

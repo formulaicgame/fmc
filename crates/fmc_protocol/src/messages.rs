@@ -4,6 +4,8 @@ pub use crate::connection::{
 
 pub use crate::shader::ShaderData;
 
+pub use crate::materials::BlockMaterialUpdate;
+
 pub use crate::chunk::Chunk;
 
 pub use crate::blocks::BlockUpdates;

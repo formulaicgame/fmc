@@ -33,6 +33,7 @@ impl Plugin for ClientPlugin {
             .add_message::<messages::Disconnect>()
             .add_message::<messages::ServerConfig>()
             .add_message::<messages::ShaderData>()
+            .add_message::<messages::BlockMaterialUpdate>()
             .add_message::<messages::Chunk>()
             .add_message::<messages::BlockUpdates>()
             .add_message::<messages::NewModel>()
@@ -528,6 +529,7 @@ struct MessageWriters<'w> {
     disconnect: MessageWriter<'w, messages::Disconnect>,
     server_config: MessageWriter<'w, messages::ServerConfig>,
     shader_data: MessageWriter<'w, messages::ShaderData>,
+    block_material_update: MessageWriter<'w, messages::BlockMaterialUpdate>,
     chunk: MessageWriter<'w, messages::Chunk>,
     block_updates: MessageWriter<'w, messages::BlockUpdates>,
     new_model: MessageWriter<'w, messages::NewModel>,
@@ -585,6 +587,7 @@ fn read_messages(net: ResMut<NetworkClient>, mut message_writers: MessageWriters
             Disconnect => receive!(disconnect),
             ServerConfig => receive!(server_config),
             ShaderData => receive!(shader_data),
+            BlockMaterialUpdate => receive!(block_material_update),
             Chunk => receive!(chunk),
             BlockUpdates => receive!(block_updates),
             NewModel => receive!(new_model),

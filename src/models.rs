@@ -936,7 +936,7 @@ fn handle_model_color(
 
         change_color(
             &mut commands,
-            Srgba::from_vec4(message.color).into(),
+            LinearRgba::from_vec4(message.color).into(),
             model_entity,
             &material_query,
             &children_query,

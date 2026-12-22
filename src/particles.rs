@@ -116,6 +116,7 @@ struct ParticlePhysics {
 #[derive(Clone, Copy, Default, bytemuck::Pod, bytemuck::Zeroable)]
 struct ParticleInstance {
     color: Vec4,
+    overlay_color: Vec4,
     velocity: Vec3,
     spawn_time: f32,
     offset: Vec3,
@@ -261,7 +262,8 @@ impl ParticleSpawner<'_, '_> {
         rng: &mut utils::Rng,
         effect: &ParticleEffect,
         material: &Handle<ParticleMaterial>,
-        color: Vec4,
+        color: LinearRgba,
+        overlay_color: LinearRgba,
         position: Vec3,
         rotation: Quat,
         effect_scale: Vec3,
@@ -292,7 +294,8 @@ impl ParticleSpawner<'_, '_> {
             let particle = self.particle_components(
                 material.clone(),
                 ParticleInstance {
-                    color,
+                    color: color.to_vec4(),
+                    overlay_color: overlay_color.to_vec4(),
                     velocity,
                     spawn_time,
                     offset: Vec3::ZERO,
@@ -339,7 +342,8 @@ fn handle_effects_from_server(
             &mut rng,
             effect,
             &material,
-            event.color,
+            LinearRgba::from_vec4(event.color),
+            LinearRgba::from_vec4(event.overlay_color),
             position,
             event.rotation,
             event.scale,
@@ -397,6 +401,7 @@ fn handle_particles_from_server(
             material,
             ParticleInstance {
                 color: particle.color,
+                overlay_color: Vec4::ONE,
                 spawn_time,
                 offset,
                 ..default()
@@ -440,7 +445,7 @@ struct ParticleEmitter {
     position: DVec3,
     rotation: Quat,
     material: Handle<ParticleMaterial>,
-    color: Vec4,
+    color: LinearRgba,
     interval: [f32; 2],
     timer: Timer,
 }
@@ -641,6 +646,7 @@ fn spawn_from_emitters(
                 effect,
                 &emitter.material,
                 emitter.color,
+                LinearRgba::WHITE,
                 origin.to_local(emitter.position),
                 emitter.rotation,
                 Vec3::ONE,
@@ -686,7 +692,7 @@ fn handle_server_emitters(
                 position: new_emitter.position,
                 rotation: new_emitter.rotation,
                 material: spawner.material(&effect.material, new_emitter.texture.as_deref()),
-                color: new_emitter.color,
+                color: LinearRgba::from_vec4(new_emitter.color),
                 interval: new_emitter.interval,
                 timer: ParticleEmitter::new_timer(new_emitter.interval, &mut rng),
             },
@@ -942,7 +948,7 @@ fn simulate_particles(
             let Some((block_id, face)) = contact else {
                 continue;
             };
-            let color = spawner.rendering.instances[particle.slot as usize].color;
+            let instance = spawner.rendering.instances[particle.slot as usize];
 
             for contact_effect in effect.contact_effects(block_id) {
                 if contact_effect.face == face && rng.next_f32() < contact_effect.chance {
@@ -951,7 +957,8 @@ fn simulate_particles(
                         &mut rng,
                         new_effect,
                         &new_effect.material,
-                        color,
+                        LinearRgba::from_vec4(instance.color),
+                        LinearRgba::from_vec4(instance.overlay_color),
                         transform.translation,
                         Quat::IDENTITY,
                         Vec3::ONE,

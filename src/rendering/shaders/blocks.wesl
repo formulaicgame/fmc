@@ -135,6 +135,7 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 
 struct BlockMaterial {
     base_color: vec4<f32>,
+    overlay_color: vec4<f32>,
     origin: vec3<i32>,
     flags: u32,
     alpha_cutoff: f32,
@@ -162,7 +163,8 @@ fn fragment(
 ) {
     let fps = 10.0;
     let texture_index_animation_offset: i32 = texture_index + i32(globals.time * fps) % i32(material.animation_frames);
-    let color = material.base_color * textureSample(texture_array, texture_array_sampler, uv, texture_index_animation_offset);
+    let texel = textureSample(texture_array, texture_array_sampler, uv, texture_index_animation_offset);
+    let color = apply_colors(texel);
     _ = alpha_discard(material, color);
 }
 }
@@ -175,12 +177,11 @@ fn fragment(
     @location(2) uv: vec2<f32>,
     @location(3) @interpolate(flat) texture_index: i32,
 ) -> @location(0) vec4<f32> {
-    var output_color: vec4<f32> = material.base_color;
-
     // TODO: For some reason this refuses to take a u32 as the index
     let fps = 10.0;
     let texture_index_animation_offset: i32 = texture_index + i32(globals.time * fps) % i32(material.animation_frames);
-    output_color = output_color * textureSample(texture_array, texture_array_sampler, uv, texture_index_animation_offset);
+    let texel = textureSample(texture_array, texture_array_sampler, uv, texture_index_animation_offset);
+    var output_color = apply_colors(texel);
 
     let light = get_light(
         light_texture,
@@ -281,6 +282,16 @@ fn fragment(
         output_color = premultiply_alpha(material.flags, output_color);
     }
     return output_color;
+}
+
+fn apply_colors(texel: vec4<f32>) -> vec4<f32> {
+    let color = texel * material.base_color;
+    if texel.r != texel.g || texel.g != texel.b {
+        return color;
+    }
+    let k = max(material.overlay_color.a - 1.0, 0.01);
+    let detail = (1.0 - exp(-k * texel.rgb)) / (1.0 - exp(-k));
+    return vec4(detail * material.base_color.rgb * material.overlay_color.rgb, color.a);
 }
 
 fn apply_fog(

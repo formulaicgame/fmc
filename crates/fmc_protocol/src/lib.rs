@@ -9,6 +9,7 @@ mod chunk;
 mod connection;
 /// User interface
 mod interfaces;
+mod materials;
 /// Things like players, the sun/skybox, arrows. Everything that is not a block.
 mod models;
 mod particles;
@@ -66,6 +67,7 @@ pub enum MessageType {
     Plugin,
     PluginData,
     ModelBone,
+    BlockMaterialUpdate,
     // XXX: Always keep this at the bottom, occupies highest discriminant spot, so that when you
     // deserialize a MessageType, you can know that only values below 'MessageType::MAX as u8' are
     // valid.

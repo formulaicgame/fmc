@@ -33,6 +33,7 @@ struct ParticleMaterialUniform {
 
 struct ParticleInstance {
     color: vec4<f32>,
+    overlay_color: vec4<f32>,
     velocity: vec3<f32>,
     spawn_time: f32,
     offset: vec3<f32>,
@@ -63,7 +64,8 @@ struct VertexOutput {
     @location(1) uv: vec2<f32>,
     @location(2) world_position: vec4<f32>,
     @location(3) @interpolate(flat) color: vec4<f32>,
-    @location(4) @interpolate(flat) frame_index: i32,
+    @location(4) @interpolate(flat) overlay_color: vec4<f32>,
+    @location(5) @interpolate(flat) frame_index: i32,
 }
 
 
@@ -195,6 +197,7 @@ fn vertex(
 
     out.frame_index = i32(f32(texture_index) * frames + frame_index);
     out.color = instance.color;
+    out.overlay_color = instance.overlay_color;
     if material.fade_distance.y != 0.0 {
         let camera_distance = distance(view.world_position, world_from_local[3].xyz);
         let fade_length = max(material.fade_distance.y - material.fade_distance.x, 0.001);
@@ -223,7 +226,7 @@ fn fragment(
     var output_color: vec4<f32>;
 
     output_color = textureSample(texture, texture_sampler, in.uv, in.frame_index);
-    output_color = output_color * in.color;
+    output_color = apply_colors(output_color, in.color, in.overlay_color);
 
     if material.unlit == 0u {
         let light = get_light(
@@ -255,4 +258,14 @@ fn fragment(
     }
 
     return output_color;
+}
+
+fn apply_colors(texel: vec4<f32>, base_color: vec4<f32>, overlay_color: vec4<f32>) -> vec4<f32> {
+    let color = texel * base_color;
+    if texel.r != texel.g || texel.g != texel.b {
+        return color;
+    }
+    let k = max(overlay_color.a - 1.0, 0.01);
+    let detail = (1.0 - exp(-k * texel.rgb)) / (1.0 - exp(-k));
+    return vec4(detail * base_color.rgb * overlay_color.rgb, color.a);
 }

@@ -92,6 +92,7 @@ impl Default for ModelMaterialConfig {
 #[serde(default)]
 struct BlockMaterialConfig {
     base_color: Srgba,
+    overlay_color: Srgba,
     double_sided: bool,
     transparency: Transparency,
     animation_frames: u32,
@@ -101,6 +102,7 @@ impl Default for BlockMaterialConfig {
     fn default() -> Self {
         Self {
             base_color: Srgba::WHITE,
+            overlay_color: Srgba::WHITE,
             double_sided: false,
             transparency: Transparency::Opaque,
             animation_frames: 1,
@@ -493,6 +495,7 @@ fn load_block_materials(
 
         let block_material = BlockMaterial {
             base_color: config.base_color.into(),
+            overlay_color: config.overlay_color.into(),
             cull_mode: if config.double_sided {
                 None
             } else {

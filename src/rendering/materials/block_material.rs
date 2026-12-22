@@ -34,6 +34,10 @@ pub struct BlockMaterial {
     /// Defaults to [`Color::WHITE`].
     pub base_color: LinearRgba,
 
+    /// Multiplied with the grey pixels of the texture, on top of the base color.
+    /// Defaults to [`Color::WHITE`].
+    pub overlay_color: LinearRgba,
+
     /// Whether to cull the "front", "back" or neither side of a mesh.
     pub cull_mode: Option<Face>,
 
@@ -100,6 +104,7 @@ pub struct BlockMaterialUniform {
     /// Doubles as diffuse albedo for non-metallic, specular for metallic and a mix for everything
     /// in between.
     pub base_color: Vec4,
+    pub overlay_color: Vec4,
     pub origin: IVec3,
     /// The [`StandardMaterialFlags`] accessible in the `wgsl` shader.
     pub flags: u32,
@@ -201,6 +206,7 @@ impl AsBindGroupShaderType<BlockMaterialUniform> for BlockMaterial {
 
         BlockMaterialUniform {
             base_color: LinearRgba::from(self.base_color).to_vec4(),
+            overlay_color: self.overlay_color.to_vec4(),
             origin: self.origin,
             flags: flags.bits(),
             alpha_cutoff,

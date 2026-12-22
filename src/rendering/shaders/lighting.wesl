@@ -42,7 +42,7 @@ fn fog_color(fog: Fog) -> vec4<f32> {
 }
 
 fn brightness() -> f32 {
-    return smoothstep(-0.15, 0.50, sun_height()) * (1.0 - 0.7 * overcast());
+    return smoothstep(-0.15, 0.50, sun_height()) * lights.ambient_color.b;
 }
 
 fn overcast() -> f32 {

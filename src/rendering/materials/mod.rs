@@ -1,4 +1,5 @@
 use bevy::prelude::*;
+use fmc_protocol::messages;
 
 mod block_material;
 mod model_material;
@@ -10,7 +11,7 @@ pub use model_material::{ModelMaterial, ModelMaterialExtension};
 pub use particle_material::{PARTICLE_INSTANCES, ParticleMaterial};
 pub use sky_material::SkyMaterial;
 
-use crate::world::Origin;
+use crate::{assets::Materials, world::Origin};
 
 pub struct MaterialsPlugin;
 impl Plugin for MaterialsPlugin {
@@ -25,6 +26,36 @@ impl Plugin for MaterialsPlugin {
                 .after(crate::world::update_origin)
                 .run_if(resource_changed::<Origin>),
         );
+        app.add_systems(
+            Update,
+            update_materials.run_if(resource_exists::<Materials<BlockMaterial>>),
+        );
+    }
+}
+
+fn update_materials(
+    materials: Res<Materials<BlockMaterial>>,
+    mut block_materials: ResMut<Assets<BlockMaterial>>,
+    mut material_updates: MessageReader<messages::BlockMaterialUpdate>,
+) {
+    for material_update in material_updates.read() {
+        let name = material_update.name();
+        let Some(mut material) = materials
+            .get(name)
+            .and_then(|handle| block_materials.get_mut(handle))
+        else {
+            warn!("Received an update for an unknown block material '{name}'");
+            continue;
+        };
+
+        match material_update {
+            messages::BlockMaterialUpdate::BaseColor { color, .. } => {
+                material.base_color = LinearRgba::from_vec4(*color);
+            }
+            messages::BlockMaterialUpdate::OverlayColor { color, .. } => {
+                material.overlay_color = LinearRgba::from_vec4(*color);
+            }
+        }
     }
 }
 
