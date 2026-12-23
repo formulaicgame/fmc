@@ -24,7 +24,7 @@ import bevy_core_pipeline::tonemapping::{
 
 import bevy_render::maths::{powsafe, HALF_PI};
 
-import fmc::rendering::shaders::lighting::{get_light, fog_color};
+import fmc::rendering::shaders::lighting::{get_smooth_light, fog_color};
 
 @if(MATERIAL_OIT_ENABLED)
 import bevy_core_pipeline::oit::draw::oit_draw;
@@ -183,7 +183,7 @@ fn fragment(
     let texel = textureSample(texture_array, texture_array_sampler, uv, texture_index_animation_offset);
     var output_color = apply_colors(texel);
 
-    let light = get_light(
+    let light = get_smooth_light(
         light_texture,
         light_texture_sampler,
         material.origin,
@@ -191,7 +191,7 @@ fn fragment(
         world_normal,
     );
 
-    output_color = vec4(output_color.rgb * light, output_color.a);
+    output_color = vec4(output_color.rgb * light.brightness * light.ambient_occlusion, output_color.a);
 
     if abs(world_normal.z) >= 0.99 {
         output_color = vec4(output_color.rgb * 0.8, output_color.a);

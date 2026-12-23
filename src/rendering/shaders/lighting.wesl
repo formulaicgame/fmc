@@ -15,11 +15,73 @@ fn get_light(
     normal: vec3<f32>,
 ) -> f32 {
     let block_position = vec3<i32>(floor(world_position + normal * 0.01)) + origin;
-    let block_light = load_light(light_texture, block_position);
+    return light_level_to_brightness(load_light(light_texture, block_position).xy);
+}
 
-    let sun = pow(0.7, 15.0 - block_light.r * 15.0) * brightness();
-    let artificial = pow(0.7, 15.0 - block_light.g * 15.0);
+fn light_level_to_brightness(light_level: vec2<f32>) -> f32 {
+    const DECAY: f32 = 0.7;
+    let sun = pow(DECAY, 15.0 - light_level.x) * brightness();
+    let artificial = pow(DECAY, 15.0 - light_level.y);
     return max(artificial, sun);
+}
+
+struct Light {
+    brightness: f32,
+    ambient_occlusion: f32,
+};
+
+fn get_smooth_light(
+    light_texture: texture_3d<f32>,
+    light_texture_sampler: sampler,
+    origin: vec3<i32>,
+    world_position: vec3<f32>,
+    world_normal: vec3<f32>,
+) -> Light {
+    let is_axis_aligned = max(max(abs(world_normal.x), abs(world_normal.y)), abs(world_normal.z)) >= 0.99;
+    if !is_axis_aligned {
+        return Light(get_light(light_texture, light_texture_sampler, origin, world_position, world_normal), 1.0);
+    }
+
+    let normal = round(world_normal);
+    let axis = abs(normal);
+    let position = world_position + normal * 0.01;
+    let block_position = floor(position);
+    let in_block = position - block_position;
+    let u_axis = axis.yzx;
+    let v_axis = axis.zxy;
+    let u = dot(in_block, u_axis);
+    let v = dot(in_block, v_axis);
+
+    let cell = vec3<i32>(block_position) + origin;
+    let du = vec3<i32>(u_axis);
+    let dv = vec3<i32>(v_axis);
+
+    let center = load_light(light_texture, cell);
+    let left = load_light(light_texture, cell - du);
+    let right = load_light(light_texture, cell + du);
+    let down = load_light(light_texture, cell - dv);
+    let up = load_light(light_texture, cell + dv);
+    let left_down = load_light(light_texture, cell - du - dv);
+    let right_down = load_light(light_texture, cell + du - dv);
+    let left_up = load_light(light_texture, cell - du + dv);
+    let right_up = load_light(light_texture, cell + du + dv);
+
+    let light = mix(
+        mix(corner_light(center, left, down, left_down), corner_light(center, right, down, right_down), u),
+        mix(corner_light(center, left, up, left_up), corner_light(center, right, up, right_up), u),
+        v,
+    );
+
+    const OCCLUSION_FALLOFF: f32 = 1.2;
+    const OCCLUSION_STRENGTH: f32 = 0.5;
+    let occlusion = saturate(1.0 - light.z / 3.0);
+    let ambient_occlusion = pow(1.0 - OCCLUSION_STRENGTH * pow(occlusion, OCCLUSION_FALLOFF), 2.2);
+    return Light(light_level_to_brightness(light.xy), ambient_occlusion);
+}
+
+fn corner_light(center: vec3<f32>, side1: vec3<f32>, side2: vec3<f32>, diagonal: vec3<f32>) -> vec3<f32> {
+    let sum = center + side1 + side2 + diagonal * max(side1.z, side2.z);
+    return vec3<f32>(sum.xy / max(sum.z, 1.0), max(sum.z - 1.0, 0.0));
 }
 
 //fn sunlight() -> f32 {
@@ -63,7 +125,9 @@ fn rem_euclid(value: vec3<i32>, modulus: vec3<i32>) -> vec3<i32> {
     return (value % modulus + modulus) % modulus;
 }
 
-fn load_light(light_texture: texture_3d<f32>, block_position: vec3<i32>) -> vec2<f32> {
+fn load_light(light_texture: texture_3d<f32>, block_position: vec3<i32>) -> vec3<f32> {
     let texture_size = vec3<i32>(textureDimensions(light_texture));
-    return textureLoad(light_texture, rem_euclid(block_position, texture_size), 0).rg;
+    let texel = textureLoad(light_texture, rem_euclid(block_position, texture_size), 0);
+    let light = u32(round(texel.r * 255.0));
+    return vec3<f32>(f32(light >> 4u), f32(light & 15u), f32(light != 0u));
 }

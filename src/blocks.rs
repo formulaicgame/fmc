@@ -396,7 +396,7 @@ pub fn load_blocks(
                     interactable,
                     cull_method,
                     light: light.min(15),
-                    light_attenuation: light_attenuation.unwrap_or(15).min(15),
+                    light_attenuation: light_attenuation.map(|attenuation| attenuation.min(15)),
                     fog_settings,
                     placement,
                     aabb,
@@ -429,7 +429,7 @@ pub fn load_blocks(
                     interactable,
                     cull_method: CullMethod::None,
                     light: light.min(15),
-                    light_attenuation: 1,
+                    light_attenuation: Some(1),
                     fog_settings: None,
                     placement,
                     aabb: Aabb::from_min_max(Vec3::ZERO, Vec3::ONE),
@@ -507,7 +507,7 @@ pub struct Block {
     light: u8,
     // How much the block attenuates light. '0' will make sunlight travel downwards unimpeded, but
     // otherwise as if '1'.
-    light_attenuation: u8,
+    light_attenuation: Option<u8>,
     // Fog rendered if the camera is inside the bounds of the cube.
     fog_settings: Option<DistanceFog>,
     // How the block can be placed
@@ -540,7 +540,7 @@ impl Block {
         }
     }
 
-    pub fn light_attenuation(&self) -> u8 {
+    pub fn light_attenuation(&self) -> Option<u8> {
         self.light_attenuation
     }
 

@@ -16,7 +16,7 @@ import bevy_pbr::render::mesh_view_bindings::fog;
 
 import bevy_render::maths::powsafe;
 
-import fmc::rendering::shaders::lighting::get_light;
+import fmc::rendering::shaders::lighting::get_smooth_light;
 import bevy_core_pipeline::tonemapping::{
     screen_space_dither,
     tone_mapping,
@@ -211,15 +211,15 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
 @if(VERTEX_COLORS)
     output_color = output_color * in.color;
 
-    let light = get_light(
+    let light = get_smooth_light(
         light_texture,
         light_texture_sampler,
         origin,
         in.world_position.xyz,
-        normalize(in.world_normal),
+        vec3<f32>(0.0, 1.0, 0.0),
     );
 
-    output_color = vec4(output_color.rgb * light, output_color.a);
+    output_color = vec4(output_color.rgb * light.brightness, output_color.a);
     
     // TODO: The bottom is just given a somewhat dark color, but should be significantly darker than the sides.
     //

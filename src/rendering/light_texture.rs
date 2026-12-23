@@ -50,27 +50,19 @@ pub struct LightTexture {
     texture: OnceLock<Texture>,
 }
 
-static SUNLIGHT: [u8; Chunk::SIZE.pow(3) * 2] = {
-    let mut data = [0u8; Chunk::SIZE.pow(3) * 2];
-    let mut i = 0;
-    while i < data.len() {
-        data[i] = 255;
-        i += 2;
-    }
-    data
-};
-static NO_SUNLIGHT: [u8; Chunk::SIZE.pow(3) * 2] = [0; Chunk::SIZE.pow(3) * 2];
+static SUNLIGHT: [u8; Chunk::SIZE.pow(3)] = [0b1111_0000; Chunk::SIZE.pow(3)];
+static NO_SUNLIGHT: [u8; Chunk::SIZE.pow(3)] = [0; Chunk::SIZE.pow(3)];
 
 pub struct LightUpload {
-    // Two bytes per block, sunlight then artificial, scaled from 0..15 to 0..255.
-    pub data: [u8; Chunk::SIZE.pow(3) * 2],
+    // One byte per block, sunlight and artificial packed 4 bits each.
+    pub data: [u8; Chunk::SIZE.pow(3)],
     // Uniform chunks are only ever full sunlight or full shadow. Points to one of SUNLIGHT or
     // NO_SUNLIGHT to save on computation.
-    uniform: Option<&'static [u8; Chunk::SIZE.pow(3) * 2]>,
+    uniform: Option<&'static [u8; Chunk::SIZE.pow(3)]>,
 }
 
 impl LightUpload {
-    pub fn new(data: [u8; Chunk::SIZE.pow(3) * 2]) -> Self {
+    pub fn new(data: [u8; Chunk::SIZE.pow(3)]) -> Self {
         Self {
             data,
             uniform: None,
@@ -79,14 +71,14 @@ impl LightUpload {
 
     pub fn uniform_sunlight() -> Self {
         Self {
-            data: [0; Chunk::SIZE.pow(3) * 2],
+            data: [0; Chunk::SIZE.pow(3)],
             uniform: Some(&SUNLIGHT),
         }
     }
 
     pub fn uniform_dark() -> Self {
         Self {
-            data: [0; Chunk::SIZE.pow(3) * 2],
+            data: [0; Chunk::SIZE.pow(3)],
             uniform: Some(&NO_SUNLIGHT),
         }
     }
@@ -129,9 +121,7 @@ fn create_light_texture(
             depth_or_array_layers: voxels.z,
         },
         TextureDimension::D3,
-        // TODO: Can be converted to single channel to halve memory footprint. Had some idea of
-        // doing linear interpolation through sampling but that was bad.
-        TextureFormat::Rg8Unorm,
+        TextureFormat::R8Unorm,
         RenderAssetUsages::RENDER_WORLD,
     );
     // Linear filtering gives us smooth lighting for free, and the repeat address mode wraps the
@@ -203,7 +193,7 @@ fn upload_light_regions(
             upload.data(),
             TexelCopyBufferLayout {
                 offset: 0,
-                bytes_per_row: Some(SIZE * 2),
+                bytes_per_row: Some(SIZE),
                 rows_per_image: Some(SIZE),
             },
             Extent3d {
