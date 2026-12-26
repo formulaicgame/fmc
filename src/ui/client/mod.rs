@@ -20,7 +20,8 @@ mod widgets;
 
 // TODO: This should be moved into the ui module and be changed to val::px(4) to replace the
 // current default ui scale of 4. Then use this const for the server interfaces too.
-const BASE_SIZE: Val = Val::Px(1.0);
+const BASE_SIZE_PX: f32 = 1.0;
+const BASE_SIZE: Val = Val::Px(BASE_SIZE_PX);
 
 // Background used for all interfaces
 const BACKGROUND: Handle<Image> = uuid_handle!("65ff3831-5ee8-4815-b32b-95ea615b2248");

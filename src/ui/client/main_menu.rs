@@ -22,7 +22,7 @@ use crate::{
     ui::{DOUBLE_CLICK_DELAY, text_input::*},
 };
 
-use super::{BACKGROUND, BASE_SIZE, GuiState, Interface, Interfaces, widgets::*};
+use super::{BACKGROUND, BASE_SIZE, BASE_SIZE_PX, GuiState, Interface, Interfaces, widgets::*};
 
 pub const PLAY_BUTTON: Handle<Image> = uuid_handle!("ab907f7d-9c04-46c6-b13f-7158a8d90a03");
 pub const EDIT_BUTTON: Handle<Image> = uuid_handle!("2f9842c2-b1dd-4c8a-aa80-75b8b00f2a88");
@@ -32,6 +32,8 @@ pub const LIST_ITEM_PLACEHOLDER_IMAGE: Handle<Image> =
     uuid_handle!("13d6092a-bcb3-4583-8581-d1701f3463e9");
 
 const CONTENT_WIDTH: Val = Val::Percent(56.0);
+const LIST_ITEM_HEIGHT: f32 = BASE_SIZE_PX * 27.0;
+const LIST_ITEM_GAP: f32 = BASE_SIZE_PX * 4.0;
 
 pub struct MainMenuPlugin;
 impl Plugin for MainMenuPlugin {
@@ -103,12 +105,6 @@ impl Plugin for MainMenuPlugin {
 }
 
 fn setup(mut commands: Commands, settings: Res<Settings>, mut interfaces: ResMut<Interfaces>) {
-    // TODO: The lists should be able to just grow to fill the available space with flex_grow,
-    // instead there's no limit to how far they can grow, so it just ends up forcing all the other
-    // elements to shrink when the lists grow in element count. It's instead forced to be this
-    // tall. Distorting the window out of 16:9 will leave the list not filling the screen.
-    let list_height = Val::Px(196.0);
-
     let entity = commands
         .spawn((
             Interface,
@@ -148,7 +144,7 @@ fn setup(mut commands: Commands, settings: Res<Settings>, mut interfaces: ResMut
                 .spawn((
                     Node {
                         width: CONTENT_WIDTH,
-                        height: BASE_SIZE * 17.0,
+                        height: WIDGET_HEIGHT,
                         column_gap: Val::Percent(3.0),
                         ..default()
                     },
@@ -162,7 +158,7 @@ fn setup(mut commands: Commands, settings: Res<Settings>, mut interfaces: ResMut
                         .spawn_button(
                             "New World",
                             ButtonStyle {
-                                width: BASE_SIZE * 60.0,
+                                width: Val::Percent(22.0),
                                 color: colors::BUTTON_GREEN,
                                 ..default()
                             },
@@ -175,13 +171,14 @@ fn setup(mut commands: Commands, settings: Res<Settings>, mut interfaces: ResMut
                 .spawn((
                     Node {
                         flex_direction: FlexDirection::Column,
-                        max_height: list_height,
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
                         width: CONTENT_WIDTH,
                         overflow: Overflow::scroll(),
                         align_items: AlignItems::Center,
-                        row_gap: BASE_SIZE * 4.0,
+                        row_gap: Val::Px(LIST_ITEM_GAP),
                         // Moves it above the footer
-                        // margin: UiRect::bottom(BASE_SIZE * 6.0),
+                        padding: UiRect::bottom(BASE_SIZE * 11.0),
                         ..default()
                     },
                     WorldList,
@@ -197,7 +194,7 @@ fn setup(mut commands: Commands, settings: Res<Settings>, mut interfaces: ResMut
                     Node {
                         display: Display::None,
                         width: CONTENT_WIDTH,
-                        height: BASE_SIZE * 17.0,
+                        height: WIDGET_HEIGHT,
                         column_gap: Val::Percent(3.0),
                         ..default()
                     },
@@ -211,7 +208,7 @@ fn setup(mut commands: Commands, settings: Res<Settings>, mut interfaces: ResMut
                         .spawn_button(
                             "Connect",
                             ButtonStyle {
-                                width: BASE_SIZE * 60.0,
+                                width: Val::Percent(22.0),
                                 color: colors::BUTTON_GREEN,
                                 ..default()
                             },
@@ -226,12 +223,13 @@ fn setup(mut commands: Commands, settings: Res<Settings>, mut interfaces: ResMut
                     Node {
                         display: Display::None,
                         flex_direction: FlexDirection::Column,
-                        max_height: list_height,
+                        flex_grow: 1.0,
+                        flex_basis: Val::Px(0.0),
                         width: CONTENT_WIDTH,
                         overflow: Overflow::scroll(),
                         align_items: AlignItems::Center,
-                        row_gap: BASE_SIZE * 4.0,
-                        // margin: UiRect::bottom(BASE_SIZE * 6.0),
+                        row_gap: Val::Px(LIST_ITEM_GAP),
+                        padding: UiRect::bottom(BASE_SIZE * 11.0),
                         ..default()
                     },
                     Tabs::Multiplayer,
@@ -282,7 +280,7 @@ impl MainMenuWidgets for ChildSpawnerCommands<'_> {
         let mut entity_commands = self.spawn((
             Node {
                 width: Val::Percent(100.0),
-                height: BASE_SIZE * 27.0,
+                height: Val::Px(LIST_ITEM_HEIGHT),
                 flex_direction: FlexDirection::Column,
                 ..default()
             },
@@ -624,8 +622,11 @@ enum MainButton {
 fn scroll(
     mut mouse_wheel: MessageReader<MouseWheel>,
     tabs: Query<(&Node, &Tabs), Without<TabButton>>,
-    mut world_list: Query<&mut ScrollPosition, (With<WorldList>, Without<ServerList>)>,
-    mut server_list: Query<&mut ScrollPosition, With<ServerList>>,
+    mut world_list: Query<
+        (&mut ScrollPosition, &ComputedNode),
+        (With<WorldList>, Without<ServerList>),
+    >,
+    mut server_list: Query<(&mut ScrollPosition, &ComputedNode), With<ServerList>>,
 ) {
     for mouse_wheel_event in mouse_wheel.read() {
         let mut open_tab = Tabs::Singleplayer;
@@ -636,18 +637,22 @@ fn scroll(
             }
         }
 
-        let dy = match mouse_wheel_event.unit {
-            MouseScrollUnit::Line => mouse_wheel_event.y * 24.0,
-            MouseScrollUnit::Pixel => mouse_wheel_event.y,
-        };
-
-        let mut scroll_position = if open_tab == Tabs::Singleplayer {
+        let (mut scroll_position, computed_node) = if open_tab == Tabs::Singleplayer {
             world_list.single_mut().unwrap()
         } else {
             server_list.single_mut().unwrap()
         };
 
-        scroll_position.y -= dy;
+        let max_scroll = (computed_node.content_size.y - computed_node.size.y).max(0.0)
+            * computed_node.inverse_scale_factor;
+        let item_step = LIST_ITEM_HEIGHT + LIST_ITEM_GAP;
+        let target = match mouse_wheel_event.unit {
+            MouseScrollUnit::Line => {
+                (scroll_position.y / item_step - mouse_wheel_event.y).round() * item_step
+            }
+            MouseScrollUnit::Pixel => scroll_position.y - mouse_wheel_event.y,
+        };
+        scroll_position.y = target.clamp(0.0, max_scroll);
     }
 }
 

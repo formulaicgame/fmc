@@ -15,9 +15,11 @@ use std::path::Path;
 
 use crate::ui::{
     DEFAULT_FONT_HANDLE, DEFAULT_FONT_SIZE, DEFAULT_FONT_SIZE_PX,
-    client::{BASE_SIZE, GuiState},
+    client::{BASE_SIZE, BASE_SIZE_PX, GuiState},
     text_input::TextBox,
 };
+
+pub const WIDGET_HEIGHT: Val = Val::Px(BASE_SIZE_PX * 17.0);
 
 const BUTTON_TEXTURE: Handle<Image> = uuid_handle!("fefe18ec-6ad9-47e2-b1a1-8a31e22495b2");
 const TAB_TEXTURE: Handle<Image> = uuid_handle!("d275b6df-1aec-4930-9802-54d5c06354e5");
@@ -108,8 +110,8 @@ pub struct ButtonStyle {
 impl Default for ButtonStyle {
     fn default() -> Self {
         Self {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
+            width: Val::Auto,
+            height: WIDGET_HEIGHT,
             color: Color::default(),
             image: None,
             flex_direction: FlexDirection::default(),
@@ -224,8 +226,8 @@ pub struct SliderStyle {
 impl Default for SliderStyle {
     fn default() -> Self {
         Self {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
+            width: Val::Auto,
+            height: WIDGET_HEIGHT,
             value: 0.5,
             min: 0.0,
             max: 1.0,
@@ -257,10 +259,18 @@ impl Dropdown {
     }
 }
 
-#[derive(Default)]
 pub struct DropdownStyle {
     pub width: Val,
     pub height: Val,
+}
+
+impl Default for DropdownStyle {
+    fn default() -> Self {
+        Self {
+            width: Val::Auto,
+            height: WIDGET_HEIGHT,
+        }
+    }
 }
 
 #[derive(Component)]
@@ -298,17 +308,25 @@ pub trait Widgets {
     fn spawn_footer<'a>(&'a mut self) -> EntityCommands<'a>;
 }
 
+fn widget_node(width: Val, height: Val) -> Node {
+    Node {
+        width,
+        max_width: width,
+        height,
+        max_height: height,
+        flex_grow: 1.0,
+        flex_shrink: 0.0,
+        flex_direction: FlexDirection::Column,
+        ..default()
+    }
+}
+
 impl Widgets for ChildSpawnerCommands<'_> {
     fn spawn_button<'a>(&'a mut self, text: &str, style: ButtonStyle) -> EntityCommands<'a> {
         let mut frame = FrameColor::new(style.color);
 
         let mut entity_commands = self.spawn((
-            Node {
-                width: style.width,
-                height: style.height,
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
+            widget_node(style.width, style.height),
             // XXX: https://github.com/DioxusLabs/taffy/issues/834
             // This camouflages the gap
             BackgroundColor::from(frame.colors.shadow),
@@ -319,8 +337,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
         entity_commands.with_children(|parent| {
             parent
                 .spawn(Node {
-                    height: Val::Percent(100.0),
-                    width: Val::Percent(100.0),
+                    flex_grow: 1.0,
                     ..default()
                 })
                 .with_children(|parent| {
@@ -362,8 +379,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
                     frame.body = parent
                         .spawn((
                             Node {
-                                height: Val::Percent(100.0),
-                                width: Val::Percent(100.0),
+                                flex_grow: 1.0,
                                 border: UiRect::all(BASE_SIZE),
                                 overflow: Overflow::clip_x(),
                                 justify_content: JustifyContent::Center,
@@ -431,7 +447,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
             parent.spawn((
                 Node {
                     height: BASE_SIZE * 2.0,
-                    width: Val::Percent(100.0),
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 // The shadow is already colored in by the parent, the node is just needed to
@@ -446,22 +462,21 @@ impl Widgets for ChildSpawnerCommands<'_> {
     }
 
     fn spawn_textbox<'a>(&'a mut self, mut text_box: TextBox) -> EntityCommands<'a> {
+        let height = if text_box.height == Val::Auto {
+            WIDGET_HEIGHT
+        } else {
+            text_box.height
+        };
+
         let mut entity_commands = self.spawn((
-            Node {
-                width: text_box.width,
-                height: text_box.height,
-                // flex_grow: 1.0,
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
+            widget_node(text_box.width, height),
             BackgroundColor::from(Srgba::rgba_u8(53, 60, 74, 100)),
         ));
 
         entity_commands.with_children(|parent| {
             parent
                 .spawn(Node {
-                    height: Val::Percent(100.0),
-                    width: Val::Percent(100.0),
+                    flex_grow: 1.0,
                     ..default()
                 })
                 .with_children(|parent| {
@@ -499,26 +514,31 @@ impl Widgets for ChildSpawnerCommands<'_> {
                     parent
                         .spawn(Node {
                             border: UiRect::all(BASE_SIZE),
-                            height: Val::Percent(100.0),
-                            width: Val::Percent(100.0),
+                            flex_grow: 1.0,
                             padding: UiRect::left(Val::Percent(2.0)),
-                            overflow: Overflow::clip_x(),
                             align_items: AlignItems::Center,
                             ..default()
                         })
                         .with_children(|parent| {
-                            text_box.text_entity = if !text_box.text.is_empty() {
-                                parent.spawn_text(&text_box.text).id()
+                            let text = if !text_box.text.is_empty() {
+                                &text_box.text
                             } else {
-                                parent.spawn_text(&text_box.placeholder_text).id()
+                                &text_box.placeholder_text
                             };
+                            text_box.text_entity = parent
+                                .spawn_text(text)
+                                .insert(Node {
+                                    position_type: PositionType::Absolute,
+                                    ..default()
+                                })
+                                .id();
                         });
                 });
 
             parent.spawn((
                 Node {
                     height: BASE_SIZE * 2.0,
-                    width: Val::Percent(100.0),
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 BackgroundColor::from(Srgba::rgb_u8(52, 52, 52)),
@@ -687,20 +707,14 @@ impl Widgets for ChildSpawnerCommands<'_> {
         };
 
         let mut entity_commands = self.spawn((
-            Node {
-                width: style.width,
-                height: style.height,
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
+            widget_node(style.width, style.height),
             BackgroundColor::from(frame.colors.shadow),
         ));
 
         entity_commands.with_children(|parent| {
             parent
                 .spawn(Node {
-                    height: Val::Percent(100.0),
-                    width: Val::Percent(100.0),
+                    flex_grow: 1.0,
                     ..default()
                 })
                 .with_children(|parent| {
@@ -738,8 +752,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
                     parent
                         .spawn((
                             Node {
-                                height: Val::Percent(100.0),
-                                width: Val::Percent(100.0),
+                                flex_grow: 1.0,
                                 border: UiRect::all(BASE_SIZE),
                                 padding: UiRect::top(BASE_SIZE * 0.25)
                                     .with_bottom(BASE_SIZE * 0.25),
@@ -769,7 +782,6 @@ impl Widgets for ChildSpawnerCommands<'_> {
                                 .spawn((
                                     SliderThumb,
                                     Node {
-                                        height: Val::Percent(100.0),
                                         width: Val::Percent((100.0 / slider.segments()).max(10.0)),
                                         // aspect_ratio: Some(0.8),
                                         // The layout engine might want to shrink the thumb if the
@@ -786,8 +798,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
                                     parent
                                         .spawn((
                                             Node {
-                                                width: Val::Percent(100.0),
-                                                height: Val::Percent(100.0),
+                                                flex_grow: 1.0,
                                                 ..default()
                                             },
                                             BackgroundColor::from(colors.body),
@@ -825,7 +836,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
                                     parent.spawn((
                                         Node {
                                             height: BASE_SIZE * 2.0,
-                                            width: Val::Percent(100.0),
+                                            flex_shrink: 0.0,
                                             ..default()
                                         },
                                         // The shadow is already colored in by the parent, the node
@@ -840,7 +851,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
             parent.spawn((
                 Node {
                     height: BASE_SIZE * 2.0,
-                    width: Val::Percent(100.0),
+                    flex_shrink: 0.0,
                     ..default()
                 },
                 // The shadow is already colored in by the parent, the node is just needed to
@@ -863,12 +874,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
         let mut frame = FrameColor::new(colors::FOOTER_LIGHT);
 
         let mut entity_commands = self.spawn((
-            Node {
-                width: style.width,
-                height: style.height,
-                flex_direction: FlexDirection::Column,
-                ..default()
-            },
+            widget_node(style.width, style.height),
             // XXX: https://github.com/DioxusLabs/taffy/issues/834
             // This camouflages the gap
             BackgroundColor::from(frame.colors.shadow),
@@ -888,8 +894,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
         entity_commands.with_children(|parent| {
             parent
                 .spawn(Node {
-                    height: Val::Percent(100.0),
-                    width: Val::Percent(100.0),
+                    flex_grow: 1.0,
                     // This is the box shadow / space for the dropdown choices
                     margin: UiRect::bottom(BASE_SIZE * 2.0),
                     flex_direction: FlexDirection::Column,
@@ -934,8 +939,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
                     parent
                         .spawn((
                             Node {
-                                height: Val::Percent(100.0),
-                                width: Val::Percent(100.0),
+                                flex_grow: 1.0,
                                 border: UiRect::all(BASE_SIZE),
                                 overflow: Overflow::clip_x(),
                                 justify_content: JustifyContent::SpaceBetween,
@@ -1020,8 +1024,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
                 .with_children(|parent| {
                     parent
                         .spawn(Node {
-                            height: Val::Percent(100.0),
-                            width: Val::Percent(100.0),
+                            flex_grow: 1.0,
                             flex_direction: FlexDirection::Column,
                             // Shadow when the dropdown is open
                             margin: UiRect::bottom(BASE_SIZE * 2.0),
@@ -1067,8 +1070,7 @@ impl Widgets for ChildSpawnerCommands<'_> {
                                 let entity = parent
                                     .spawn((
                                         Node {
-                                            height: Val::Percent(100.0),
-                                            width: Val::Percent(100.0),
+                                            flex_grow: 1.0,
                                             border: UiRect::all(BASE_SIZE),
                                             overflow: Overflow::clip_x(),
                                             // padding: UiRect::left(Val::Percent(5.0))
@@ -1658,8 +1660,6 @@ impl SettingsWidget {
                 let mut entity = Entity::PLACEHOLDER;
                 parent
                     .spawn(Node {
-                        width: Val::Percent(100.0),
-                        height: BASE_SIZE * 29.0,
                         row_gap: BASE_SIZE * 4.0,
                         flex_direction: FlexDirection::Column,
                         ..default()
@@ -1687,11 +1687,6 @@ impl SettingsWidget {
                 let mut entity = Entity::PLACEHOLDER;
                 parent
                     .spawn(Node {
-                        width: Val::Percent(100.0),
-                        height: match flex_direction {
-                            FlexDirection::Row | FlexDirection::RowReverse => BASE_SIZE * 29.0,
-                            FlexDirection::Column | FlexDirection::ColumnReverse => Val::Auto,
-                        },
                         row_gap: BASE_SIZE * 4.0,
                         flex_direction: FlexDirection::Column,
                         ..default()
@@ -1700,8 +1695,9 @@ impl SettingsWidget {
                         parent.spawn_text(&name);
                         entity = parent
                             .spawn(Node {
-                                width: Val::Percent(100.0),
-                                flex_grow: 1.0,
+                                display: Display::Grid,
+                                grid_auto_flow: GridAutoFlow::Column,
+                                grid_auto_columns: GridTrack::flex(1.0),
                                 column_gap: BASE_SIZE * 4.0,
                                 ..default()
                             })
@@ -1711,6 +1707,12 @@ impl SettingsWidget {
                                         .spawn_button(
                                             text,
                                             ButtonStyle {
+                                                height: match flex_direction {
+                                                    FlexDirection::Row
+                                                    | FlexDirection::RowReverse => WIDGET_HEIGHT,
+                                                    FlexDirection::Column
+                                                    | FlexDirection::ColumnReverse => Val::Auto,
+                                                },
                                                 image: images.get(i).map(|path| {
                                                     asset_server
                                                         .load(Path::new(&asset_path).join(path))
@@ -1741,7 +1743,6 @@ impl SettingsWidget {
                 let mut entity = Entity::PLACEHOLDER;
                 parent
                     .spawn(Node {
-                        width: Val::Percent(100.0),
                         justify_content: JustifyContent::SpaceBetween,
                         ..default()
                     })
@@ -1761,8 +1762,6 @@ impl SettingsWidget {
                 let mut entity = Entity::PLACEHOLDER;
                 parent
                     .spawn(Node {
-                        width: Val::Percent(100.0),
-                        height: BASE_SIZE * 17.0,
                         justify_content: JustifyContent::SpaceBetween,
                         align_items: AlignItems::Center,
                         ..default()
@@ -1775,7 +1774,6 @@ impl SettingsWidget {
                                 selected,
                                 DropdownStyle {
                                     width: Val::Percent(48.0),
-                                    height: Val::Percent(100.0),
                                     ..default()
                                 },
                             )
@@ -1796,8 +1794,6 @@ impl SettingsWidget {
                 let mut entity = Entity::PLACEHOLDER;
                 parent
                     .spawn(Node {
-                        width: Val::Percent(100.0),
-                        height: BASE_SIZE * 17.0,
                         // justify_content: JustifyContent::Stretch,
                         align_items: AlignItems::Center,
                         column_gap: Val::Percent(2.0),
@@ -1812,12 +1808,12 @@ impl SettingsWidget {
                         entity = parent
                             .spawn_slider(SliderStyle {
                                 width: Val::Percent(48.0),
-                                height: Val::Percent(100.0),
                                 value,
                                 min,
                                 max,
                                 decimals,
                                 unit,
+                                ..default()
                             })
                             .insert(SettingsSliderText { text_entity })
                             .id();

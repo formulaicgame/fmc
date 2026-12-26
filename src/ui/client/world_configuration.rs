@@ -176,7 +176,6 @@ impl ConfiguredWorld {
                         flex_grow: 1.0,
                         row_gap: BASE_SIZE * 9.0,
                         overflow: Overflow::clip(),
-                        align_items: AlignItems::Center,
                         flex_direction: FlexDirection::Column,
                         ..default()
                     },
@@ -187,8 +186,6 @@ impl ConfiguredWorld {
                     if tab == Tabs::Settings {
                         parent
                             .spawn(Node {
-                                width: Val::Percent(100.0),
-                                height: BASE_SIZE * 29.0,
                                 row_gap: BASE_SIZE * 4.0,
                                 flex_direction: FlexDirection::Column,
                                 ..default()
@@ -268,7 +265,6 @@ impl ConfiguredWorld {
                                 "Back",
                                 ButtonStyle {
                                     color: Color::srgb_u8(102, 97, 95),
-                                    height: BASE_SIZE * 17.0,
                                     width: Val::Percent(78.0),
                                     ..default()
                                 },
@@ -316,7 +312,6 @@ impl ConfiguredWorld {
                                     "Delete",
                                     ButtonStyle {
                                         color: colors::BUTTON_RED,
-                                        height: BASE_SIZE * 17.0,
                                         width: Val::Percent(78.0),
                                         ..default()
                                     },
@@ -328,7 +323,6 @@ impl ConfiguredWorld {
                                     "Create World",
                                     ButtonStyle {
                                         color: colors::BUTTON_GREEN,
-                                        height: BASE_SIZE * 17.0,
                                         width: Val::Percent(78.0),
                                         ..default()
                                     },

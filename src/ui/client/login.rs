@@ -48,15 +48,15 @@ fn interface_setup(mut commands: Commands, mut interfaces: ResMut<Interfaces>) {
             parent
                 .spawn(Node {
                     width: Val::Percent(30.0),
-                    height: Val::Px(50.0),
                     flex_direction: FlexDirection::Column,
-                    justify_content: JustifyContent::Center,
-                    align_items: AlignItems::Center,
-                    row_gap: Val::Percent(3.0),
+                    row_gap: Val::Px(4.0),
                     ..default()
                 })
                 .with_children(|parent| {
-                    parent.spawn_text("Enter username:");
+                    parent.spawn_text("Enter username:").insert(Node {
+                        align_self: AlignSelf::Center,
+                        ..default()
+                    });
                     parent
                         .spawn_textbox(TextBox::default().with_autofocus())
                         .insert(Username);

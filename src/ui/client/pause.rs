@@ -255,7 +255,6 @@ fn setup(
                             flex_grow: 1.0,
                             row_gap: BASE_SIZE * 9.0,
                             overflow: Overflow::clip(),
-                            align_items: AlignItems::Center,
                             flex_direction: FlexDirection::Column,
                             ..default()
                         },
@@ -336,7 +335,6 @@ fn setup(
                                     "Resume (Esc)",
                                     ButtonStyle {
                                         color: colors::BUTTON_GREEN,
-                                        height: BASE_SIZE * 17.0,
                                         width: Val::Percent(78.0),
                                         ..default()
                                     },
@@ -383,7 +381,6 @@ fn setup(
                                     "Quit",
                                     ButtonStyle {
                                         color: Color::srgb_u8(102, 97, 95),
-                                        height: BASE_SIZE * 17.0,
                                         width: Val::Percent(78.0),
                                         ..default()
                                     },
