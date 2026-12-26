@@ -17,8 +17,9 @@ pub(super) struct TextInputPlugin;
 impl Plugin for TextInputPlugin {
     fn build(&self, app: &mut App) {
         app.add_systems(PreUpdate, edit)
-            .add_systems(Update, (add_text, focus, update_text))
-            .add_observer(focus_on_press);
+            .add_systems(Update, (focus, update_text))
+            .add_observer(focus_on_press)
+            .add_observer(on_add_textbox);
     }
 }
 
@@ -31,6 +32,10 @@ pub struct TextBox {
     pub text_entity: Entity,
     pub text: String,
     pub placeholder_text: String,
+    pub font: Handle<Font>,
+    pub font_size: FontSize,
+    pub color: Color,
+    pub shadow: bool,
     pub autofocus: bool,
 }
 
@@ -56,11 +61,15 @@ impl TextBox {
 impl Default for TextBox {
     fn default() -> Self {
         Self {
-            width: Val::Percent(100.0),
-            height: Val::Percent(100.0),
+            width: Val::Auto,
+            height: Val::Auto,
             text_entity: Entity::PLACEHOLDER,
             text: String::new(),
             placeholder_text: String::new(),
+            font: DEFAULT_FONT_HANDLE,
+            font_size: DEFAULT_FONT_SIZE,
+            color: Color::WHITE,
+            shadow: true,
             autofocus: false,
         }
     }
@@ -73,7 +82,7 @@ fn focus_on_press(
     mut press: On<PointerPress>,
     mut commands: Commands,
     text_boxes: Query<(), (With<TextBox>, Without<TextBoxFocus>, Without<InterfaceNode>)>,
-    previous_focus: Query<Entity, With<TextBoxFocus>>,
+    previous_focus: Query<Entity, (With<TextBoxFocus>, Without<InterfaceNode>)>,
 ) {
     if press.button != PointerButton::Primary || !text_boxes.contains(press.entity) {
         return;
@@ -89,7 +98,10 @@ fn focus_on_press(
 fn focus(
     mut commands: Commands,
     newly_visible: Query<(Entity, &TextBox, &InheritedVisibility), Changed<InheritedVisibility>>,
-    previous_focus: Query<(Entity, Ref<InheritedVisibility>), With<TextBoxFocus>>,
+    previous_focus: Query<
+        (Entity, Ref<InheritedVisibility>),
+        (With<TextBoxFocus>, Without<InterfaceNode>),
+    >,
     mut keyboard_input: MessageReader<KeyboardInput>,
 ) {
     let mut new_focus = false;
@@ -120,39 +132,55 @@ fn focus(
     }
 }
 
-// TODO: Do this as hook? No need to keep it running, it only happens on gui setup and server
-// interface setup
-fn add_text(
+fn on_add_textbox(
+    add: On<Add<TextBox>>,
     mut commands: Commands,
-    mut added_text_boxes: Query<(Entity, &mut TextBox), Added<TextBox>>,
+    mut text_boxes: Query<&mut TextBox>,
+    mut nodes: Query<(&mut Node, &mut ScrollPosition)>,
+    parents: Query<&ChildOf>,
 ) {
-    for (entity, mut text_box) in added_text_boxes.iter_mut() {
-        if text_box.text_entity != Entity::PLACEHOLDER {
-            continue;
-        }
+    let mut text_box = text_boxes.get_mut(add.entity).unwrap();
+    let has_text_entity = text_box.text_entity != Entity::PLACEHOLDER;
 
-        commands.entity(entity).with_children(|parent| {
-            text_box.text_entity = parent
-                .spawn((
-                    Text::new(&text_box.text),
-                    TextFont {
-                        font: DEFAULT_FONT_HANDLE.into(),
-                        font_size: DEFAULT_FONT_SIZE,
-                        ..default()
-                    },
-                    TextColor(Color::WHITE),
-                    Node {
-                        position_type: PositionType::Absolute,
-                        ..default()
-                    },
-                    TextShadow {
-                        offset: Vec2::splat(DEFAULT_FONT_SIZE_PX / 12.0),
-                        ..default()
-                    },
-                ))
-                .id();
-        });
+    // gui textboxes insert their own text, wrap their it in many layers of layout with the TextBox
+    // on the outer entity
+    let container = if has_text_entity {
+        parents.get(text_box.text_entity).unwrap().parent()
+    } else {
+        add.entity
+    };
+    let (mut node, mut scroll_position) = nodes.get_mut(container).unwrap();
+    node.overflow.x = OverflowAxis::Scroll;
+    scroll_position.x = f32::MAX;
+
+    if has_text_entity {
+        return;
     }
+
+    commands.entity(add.entity).with_children(|parent| {
+        let mut text_commands = parent.spawn((
+            Text::new(&text_box.text),
+            TextLayout::no_wrap(),
+            Pickable::IGNORE,
+            TextFont {
+                font: text_box.font.clone().into(),
+                font_size: text_box.font_size,
+                ..default()
+            },
+            TextColor(text_box.color),
+            Node {
+                position_type: PositionType::Absolute,
+                ..default()
+            },
+        ));
+        if text_box.shadow {
+            text_commands.insert(TextShadow {
+                offset: Vec2::splat(DEFAULT_FONT_SIZE_PX / 12.0),
+                ..default()
+            });
+        }
+        text_box.text_entity = text_commands.id();
+    });
 }
 
 // TODO: TextBox should have an autofocus field.
@@ -177,10 +205,14 @@ fn add_text(
 // }
 
 fn edit(
-    mut focused_text_box: Query<&mut TextBox, With<TextBoxFocus>>,
+    mut focused_text_boxes: Query<(&mut TextBox, &InheritedVisibility), With<TextBoxFocus>>,
     mut keyboard_input: MessageReader<KeyboardInput>,
 ) {
-    let Ok(mut text_box) = focused_text_box.single_mut() else {
+    // A gui textbox and a server interface textbox are never visible at the same time.
+    let Some((mut text_box, _)) = focused_text_boxes
+        .iter_mut()
+        .find(|(_, visibility)| visibility.get())
+    else {
         keyboard_input.clear();
         return;
     };
@@ -245,6 +277,8 @@ fn update_text(
 
             if *cursor_visible {
                 text.push('█');
+            } else {
+                text.push(' ');
             }
         }
     }

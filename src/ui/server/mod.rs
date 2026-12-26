@@ -17,13 +17,11 @@ use bevy::{
 use serde::Deserialize;
 
 use crate::{
+    assets::PluginSystems,
     game_state::GameState,
     networking::NetworkClient,
     settings::Settings,
-    ui::{
-        DEFAULT_FONT_HANDLE, DEFAULT_FONT_SIZE_PX, InterfaceCursor,
-        text_input::{TextBox, TextBoxFocus},
-    },
+    ui::{DEFAULT_FONT_HANDLE, DEFAULT_FONT_SIZE_PX, InterfaceCursor, text_input::TextBox},
 };
 
 use super::client::GuiState;
@@ -42,9 +40,13 @@ impl Plugin for ServerInterfacesPlugin {
                 Update,
                 (
                     hover_events,
-                    text_changed_events,
-                    submit_text,
-                    (handle_escape, handle_visibility_events, update_interfaces).chain(),
+                    text_changed_events.before(PluginSystems),
+                    (
+                        handle_escape.before(PluginSystems),
+                        handle_visibility_events,
+                        update_interfaces,
+                    )
+                        .chain(),
                 )
                     .run_if(in_state(GameState::Playing)),
             )
@@ -132,27 +134,30 @@ pub fn load_interfaces(
         // (Probably) safe to unwrap here, as it has already loaded a file with the name.
         let interface_name = file_path.file_stem().unwrap().to_string_lossy().to_string();
 
-        let interface_entity = commands
-            .spawn((
-                Node {
-                    position_type: PositionType::Absolute,
-                    width: Val::Percent(100.0),
-                    height: Val::Percent(100.0),
-                    ..default()
-                },
-                Interface {
-                    name: interface_name.clone(),
-                    is_open: false,
-                    templates: std::mem::take(&mut node_config.templates),
-                },
-                Visibility::Hidden,
-                Pickable::IGNORE,
-            ))
-            .id();
+        let mut interface_commands = commands.spawn((
+            Node {
+                position_type: PositionType::Absolute,
+                width: Val::Percent(100.0),
+                height: Val::Percent(100.0),
+                ..default()
+            },
+            Interface {
+                name: interface_name.clone(),
+                is_open: false,
+                templates: std::mem::take(&mut node_config.templates),
+            },
+            Visibility::Hidden,
+            Pickable::IGNORE,
+        ));
 
-        commands.entity(interface_entity).with_children(|parent| {
+        if let Some(z_index) = node_config.z_index {
+            interface_commands.insert(GlobalZIndex(z_index));
+        }
+
+        let interface_entity = interface_commands.id();
+        interface_commands.with_children(|parent| {
             let mut entity_commands = parent.spawn_empty();
-            spawn_interface(
+            spawn_node(
                 &mut entity_commands,
                 interface_entity,
                 &node_config,
@@ -198,7 +203,7 @@ fn read_image_dimensions(image_path: &str) -> Vec2 {
 
 // TODO: The server needs to validate that no interfaces share a name. The client doesn't
 // need to care, it will just overwrite. It is hard to do with this recursion too.
-pub fn spawn_interface(
+pub fn spawn_node(
     entity_commands: &mut EntityCommands,
     interface: Entity,
     config: &NodeConfig,
@@ -209,6 +214,10 @@ pub fn spawn_interface(
     } else {
         Pickable::IGNORE
     });
+
+    if let Some(z_index) = config.z_index {
+        entity_commands.insert(ZIndex(z_index));
+    }
 
     if let Some(path) = &config.path {
         entity_commands.insert((
@@ -221,8 +230,12 @@ pub fn spawn_interface(
     let node: Node = if let Some(image_path) = &config.image {
         let dimensions = read_image_dimensions(&image_path);
         let mut node: Node = config.style.clone().into();
-        node.width = Val::Px(dimensions.x);
-        node.height = Val::Px(dimensions.y);
+        if node.width == Val::Auto {
+            node.width = Val::Px(dimensions.x);
+        }
+        if node.height == Val::Auto {
+            node.height = Val::Px(dimensions.y);
+        }
         node
     } else {
         config.style.clone().into()
@@ -248,7 +261,7 @@ pub fn spawn_interface(
             entity_commands.with_children(|parent| {
                 for child_config in nodes.iter() {
                     let mut parent_entity_commands = parent.spawn_empty();
-                    spawn_interface(
+                    spawn_node(
                         &mut parent_entity_commands,
                         interface,
                         child_config,
@@ -262,7 +275,7 @@ pub fn spawn_interface(
             entity_commands.with_children(|parent| {
                 for child_config in nodes.iter() {
                     let mut parent_entity_commands = parent.spawn_empty();
-                    spawn_interface(
+                    spawn_node(
                         &mut parent_entity_commands,
                         interface,
                         child_config,
@@ -271,14 +284,34 @@ pub fn spawn_interface(
                 }
             });
         }
-        NodeContent::TextBox => {
-            entity_commands.insert((TextBox::default(), Pickable::default()));
+        NodeContent::TextBox {
+            placeholder,
+            font_size,
+            color,
+            font,
+            shadow,
+        } => {
+            let mut text_box = TextBox::new(placeholder);
+            if let Some(font) = font {
+                text_box.font = asset_server.load(format!("server_assets/active/{font}"));
+            }
+            if let Some(font_size) = font_size {
+                text_box.font_size = FontSize::Px(*font_size);
+            }
+            if let Some(color) = color {
+                text_box.color = *color;
+            }
+            if let Some(shadow) = shadow {
+                text_box.shadow = *shadow;
+            }
+            entity_commands.insert((text_box, Pickable::default()));
         }
         NodeContent::Text {
             text,
             font_size,
             color,
             font,
+            shadow,
         } => {
             let font: Handle<Font> = match font {
                 Some(font) => asset_server.load(format!("server_assets/active/{font}")),
@@ -286,7 +319,7 @@ pub fn spawn_interface(
             };
 
             entity_commands.with_children(|parent| {
-                parent.spawn((
+                let mut text_commands = parent.spawn((
                     Node::default(),
                     Pickable::IGNORE,
                     Text::new(text),
@@ -296,11 +329,13 @@ pub fn spawn_interface(
                         ..default()
                     },
                     TextColor(*color),
-                    TextShadow {
+                ));
+                if shadow.unwrap_or(true) {
+                    text_commands.insert(TextShadow {
                         offset: Vec2::splat(DEFAULT_FONT_SIZE_PX / 12.0),
                         ..default()
-                    },
-                ));
+                    });
+                }
             });
         }
         NodeContent::None => (),
@@ -316,7 +351,7 @@ pub fn spawn_template(
 ) {
     let mut config = config.clone();
     config.path = Some(name.to_owned());
-    spawn_interface(entity_commands, interface, &config, asset_server);
+    spawn_node(entity_commands, interface, &config, asset_server);
 }
 
 fn cleanup(
@@ -362,10 +397,6 @@ pub enum InterfaceEvent {
         target: InterfaceTarget,
         text: String,
     },
-    TextSubmitted {
-        target: InterfaceTarget,
-        text: String,
-    },
 }
 
 impl InterfaceEvent {
@@ -376,10 +407,9 @@ impl InterfaceEvent {
     fn target(&self) -> Option<&InterfaceTarget> {
         match self {
             Self::Pressed { target, .. } | Self::Released { target, .. } => target.as_ref(),
-            Self::Entered(target)
-            | Self::Left(target)
-            | Self::TextChanged { target, .. }
-            | Self::TextSubmitted { target, .. } => Some(target),
+            Self::Entered(target) | Self::Left(target) | Self::TextChanged { target, .. } => {
+                Some(target)
+            }
         }
     }
 }
@@ -406,33 +436,6 @@ fn text_changed_events(
             text: text_box.text.clone(),
         });
     }
-}
-
-fn submit_text(
-    keyboard: Res<ButtonInput<KeyCode>>,
-    focused_text_box: Query<(Entity, &InterfaceNode, &TextBox), With<TextBoxFocus>>,
-    interfaces: Query<&Interface>,
-    mut interface_events: MessageWriter<InterfaceEvent>,
-) {
-    if !keyboard.just_pressed(KeyCode::Enter) {
-        return;
-    }
-
-    let Ok((node, interface_node, text_box)) = focused_text_box.single() else {
-        return;
-    };
-
-    let Ok(interface) = interfaces.get(interface_node.interface) else {
-        return;
-    };
-
-    interface_events.write(InterfaceEvent::TextSubmitted {
-        target: InterfaceTarget {
-            interface: interface.name.clone(),
-            node,
-        },
-        text: text_box.text.clone(),
-    });
 }
 
 fn cursor_visible(cursor: &Query<&CursorOptions, With<PrimaryWindow>>) -> bool {
@@ -559,6 +562,7 @@ pub struct NodeConfig {
     background_color: Option<Color>,
     /// Color used for borders
     border_color: Option<Color>,
+    z_index: Option<i32>,
     templates: HashMap<String, NodeConfig>,
 }
 
@@ -733,7 +737,18 @@ enum NodeContent {
     // Customizable button that has its interactions sent to the server.
     Button(Vec<NodeConfig>),
     // Text input
-    TextBox,
+    TextBox {
+        #[serde(default)]
+        placeholder: String,
+        #[serde(default)]
+        font_size: Option<f32>,
+        #[serde(default)]
+        color: Option<Color>,
+        #[serde(default)]
+        font: Option<String>,
+        #[serde(default)]
+        shadow: Option<bool>,
+    },
     // A text field
     Text {
         text: String,
@@ -741,6 +756,8 @@ enum NodeContent {
         color: Color,
         #[serde(default)]
         font: Option<String>,
+        #[serde(default)]
+        shadow: Option<bool>,
     },
 }
 
@@ -796,7 +813,7 @@ fn handle_escape(
     input: Res<ButtonInput<Key>>,
     gui_state: Res<State<GuiState>>,
     mut next_gui_state: ResMut<NextState<GuiState>>,
-    focused_text_boxes: Query<(), (With<TextBoxFocus>, With<InterfaceNode>)>,
+    interface_cursor: Res<InterfaceCursor>,
     mut last_press: Local<Option<f32>>,
 ) {
     // Use logical key for escape so it can be rebound by the window manager
@@ -809,24 +826,12 @@ fn handle_escape(
     *last_press = Some(now);
 
     match gui_state.get() {
-        GuiState::PauseMenu => {
-            next_gui_state.set(GuiState::None);
-            return;
+        GuiState::PauseMenu => next_gui_state.set(GuiState::None),
+        GuiState::None if double_press || !interface_cursor.0 => {
+            next_gui_state.set(GuiState::PauseMenu)
         }
-        GuiState::None => (),
-        _ => return,
+        _ => (),
     }
-
-    if double_press {
-        next_gui_state.set(GuiState::PauseMenu);
-        return;
-    }
-
-    if !focused_text_boxes.is_empty() {
-        return;
-    }
-
-    next_gui_state.set(GuiState::PauseMenu);
 }
 
 pub fn get_node(world: &World, path: &str) -> Option<Entity> {
