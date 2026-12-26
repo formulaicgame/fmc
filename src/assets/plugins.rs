@@ -6,13 +6,17 @@ use bevy::{
     camera::primitives::Aabb,
     ecs::message::MessageCursor,
     gltf::Gltf,
-    input::mouse::{AccumulatedMouseScroll, MouseScrollPixelsPerLine},
+    input::{
+        keyboard::Key,
+        mouse::{AccumulatedMouseScroll, MouseScrollPixelsPerLine},
+    },
     math::{Mat3A, Vec3A},
     picking::pointer::PointerButton,
     prelude::*,
     window::{CursorOptions, PrimaryWindow},
 };
 use fmc_protocol::{messages, plugins::PluginId};
+use smallvec::SmallVec;
 use wasmtime::{
     Engine, Store, Trap,
     component::{HasSelf, Linker},
@@ -40,6 +44,9 @@ use crate::{
     world::{BlockPosition, Origin, WorldMap},
 };
 
+#[derive(SystemSet, Debug, Clone, PartialEq, Eq, Hash)]
+pub struct PluginSystems;
+
 pub struct WasmPlugin;
 impl Plugin for WasmPlugin {
     fn build(&self, app: &mut App) {
@@ -54,14 +61,13 @@ impl Plugin for WasmPlugin {
             store,
             linker,
             plugins: HashMap::new(),
-            keyboard: wit::Keyboard::empty(),
-            mouse: wit::Mouse::empty(),
-            input_blocked: false,
         });
 
         app.add_systems(
             Update,
-            (run_plugins, plugin_activation).run_if(in_state(GameState::Playing)),
+            (run_plugins, plugin_activation)
+                .in_set(PluginSystems)
+                .run_if(in_state(GameState::Playing)),
         );
     }
 }
@@ -104,7 +110,9 @@ pub(super) fn load_plugins(host: ResMut<WasmHost>, net: Res<NetworkClient>) {
         let component = wasmtime::component::Component::from_file(&host.engine, path).unwrap();
         let plugin = wit::Plugin::instantiate(&mut host.store, &component, &host.linker).unwrap();
 
-        host.store.data_mut().current_plugin = id;
+        let state = host.store.data_mut();
+        state.current_plugin = id;
+        state.inputs.insert(id, Input::default());
 
         // TODO: Assuming no error
         plugin.call_init_plugin(&mut host.store).unwrap();
@@ -140,8 +148,24 @@ fn run_plugins(
         .unwrap();
     let interface_events = world.remove_resource::<Messages<InterfaceEvent>>().unwrap();
 
+    let gui_open = *world.resource::<InputFocus>() == InputFocus::Gui;
+    let keyboard = Keyboard::read(world);
+    let mouse = Mouse::read(world);
+
     let state = host.store.data_mut();
     state._world = Some(world as *mut World);
+
+    let keyboard_captured = host
+        .plugins
+        .iter()
+        .any(|(id, plugin)| plugin.enabled && state.capturing.contains(id));
+
+    for (id, _) in host.plugins.iter().filter(|(_, plugin)| plugin.enabled) {
+        let has_keyboard = !gui_open && (!keyboard_captured || state.capturing.contains(id));
+        let input = state.inputs.get_mut(id).unwrap();
+        input.keyboard.update(has_keyboard.then_some(&keyboard));
+        input.mouse.update(&mouse, gui_open);
+    }
 
     for plugin_data in data_cursor.read(&data_events) {
         let Some((id, plugin)) = plugin_data
@@ -170,29 +194,9 @@ fn run_plugins(
         );
     }
 
-    let input_blocked = *world.resource::<InputFocus>() == InputFocus::Gui
-        || world
-            .query_filtered::<(), With<TextBoxFocus>>()
-            .iter(world)
-            .next()
-            .is_some();
-
-    if input_blocked != host.input_blocked {
-        host.input_blocked = input_blocked;
-        host.send_ui_event(None, &wit::Event::Focus(!input_blocked));
-    }
-
-    host.update_keyboard(world, input_blocked);
-    host.update_mouse(world, input_blocked);
-
     let time = world.get_resource::<Time>().unwrap();
     for (id, plugin) in host.plugins.iter_mut().filter(|(_, plugin)| plugin.enabled) {
         host.store.data_mut().current_plugin = *id;
-
-        // Reset keyboard in case previous plugin had fixed update frequency and cleared the
-        // just_pressed/released.
-        host.store.data_mut().keyboard = host.keyboard.clone();
-        host.store.data_mut().mouse = host.mouse.clone();
 
         if let Some(timer) = &mut plugin.update_frequency {
             host.store.data_mut().delta_time =
@@ -206,15 +210,9 @@ fn run_plugins(
 
                 // On any subsequent run we clear all just_pressed/just_released so they don't
                 // get handled twice.
-                host.store.data_mut().keyboard = wit::Keyboard {
-                    pressed: host.keyboard.pressed.clone(),
-                    ..wit::Keyboard::empty()
-                };
-                host.store.data_mut().mouse = wit::Mouse {
-                    pressed: host.mouse.pressed.clone(),
-                    position: host.mouse.position,
-                    ..wit::Mouse::empty()
-                };
+                let input = host.store.data_mut().inputs.get_mut(id).unwrap();
+                input.keyboard.clear_just();
+                input.mouse.clear_just();
             }
         } else {
             host.store.data_mut().delta_time = time.delta_secs();
@@ -266,10 +264,6 @@ fn wit_event(event: &InterfaceEvent) -> wit::Event {
         InterfaceEvent::Entered(target) => wit::Event::Entered(target.into()),
         InterfaceEvent::Left(target) => wit::Event::Left(target.into()),
         InterfaceEvent::TextChanged { target, text } => wit::Event::TextChanged(TextInput {
-            target: target.into(),
-            text: text.clone(),
-        }),
-        InterfaceEvent::TextSubmitted { target, text } => wit::Event::TextSubmitted(TextInput {
             target: target.into(),
             text: text.clone(),
         }),
@@ -405,9 +399,6 @@ pub(super) struct WasmHost {
     store: Store<WasmState>,
     linker: Linker<WasmState>,
     plugins: HashMap<PluginId, Instance>,
-    keyboard: wit::Keyboard,
-    mouse: wit::Mouse,
-    input_blocked: bool,
 }
 
 impl WasmHost {
@@ -431,9 +422,27 @@ impl WasmHost {
             plugin.check(result);
         }
     }
+}
 
-    fn update_keyboard(&mut self, world: &World, input_blocked: bool) {
-        fn to_key(key_code: &KeyCode) -> Option<wit::Key> {
+type Keys = SmallVec<[wit::Key; 8]>;
+type MouseButtons = SmallVec<[wit::MouseButton; 4]>;
+
+#[derive(Default)]
+struct Input {
+    keyboard: Keyboard,
+    mouse: Mouse,
+}
+
+#[derive(Clone, Default)]
+struct Keyboard {
+    pressed: Keys,
+    just_pressed: Keys,
+    just_released: Keys,
+}
+
+impl Keyboard {
+    fn read(world: &World) -> Self {
+        fn physical(key_code: &KeyCode) -> Option<wit::Key> {
             let key = match key_code {
                 KeyCode::KeyA => wit::Key::A,
                 KeyCode::KeyB => wit::Key::B,
@@ -471,19 +480,12 @@ impl WasmHost {
                 KeyCode::Digit7 => wit::Key::Digit7,
                 KeyCode::Digit8 => wit::Key::Digit8,
                 KeyCode::Digit9 => wit::Key::Digit9,
-                KeyCode::ShiftLeft => wit::Key::ShiftLeft,
-                KeyCode::ShiftRight => wit::Key::ShiftRight,
-                KeyCode::ControlLeft => wit::Key::ControlLeft,
-                KeyCode::ControlRight => wit::Key::ControlRight,
-                KeyCode::AltLeft => wit::Key::AltLeft,
-                KeyCode::AltRight => wit::Key::AltRight,
-                KeyCode::SuperLeft => wit::Key::SuperLeft,
-                KeyCode::SuperRight => wit::Key::SuperRight,
                 KeyCode::Space => wit::Key::Space,
                 KeyCode::Enter => wit::Key::Enter,
                 KeyCode::Tab => wit::Key::Tab,
                 KeyCode::Backspace => wit::Key::Backspace,
                 KeyCode::Delete => wit::Key::Delete,
+                KeyCode::Slash => wit::Key::Slash,
                 KeyCode::ArrowUp => wit::Key::ArrowUp,
                 KeyCode::ArrowDown => wit::Key::ArrowDown,
                 KeyCode::ArrowLeft => wit::Key::ArrowLeft,
@@ -506,25 +508,65 @@ impl WasmHost {
             Some(key)
         }
 
-        let (pressed, input_just_pressed, input_just_released) = if input_blocked {
-            (Vec::new(), Vec::new(), Vec::new())
-        } else {
-            let input = world.resource::<ButtonInput<KeyCode>>();
-            (
-                input.get_pressed().filter_map(to_key).collect(),
-                input.get_just_pressed().filter_map(to_key).collect(),
-                input.get_just_released().filter_map(to_key).collect(),
-            )
-        };
+        fn logical(key: &Key) -> Option<wit::Key> {
+            match key {
+                Key::Escape => Some(wit::Key::Escape),
+                Key::Shift => Some(wit::Key::Shift),
+                Key::Control => Some(wit::Key::Control),
+                Key::Alt => Some(wit::Key::Alt),
+                Key::Super => Some(wit::Key::Super),
+                _ => None,
+            }
+        }
 
-        self.keyboard = wit::Keyboard {
-            just_pressed: difference(&pressed, &input_just_pressed, &self.keyboard.pressed),
-            just_released: difference(&self.keyboard.pressed, &input_just_released, &pressed),
-            pressed,
-        };
+        let physical_keys = world.resource::<ButtonInput<KeyCode>>();
+        let logical_keys = world.resource::<ButtonInput<Key>>();
+        Self {
+            pressed: physical_keys
+                .get_pressed()
+                .filter_map(physical)
+                .chain(logical_keys.get_pressed().filter_map(logical))
+                .collect(),
+            just_pressed: physical_keys
+                .get_just_pressed()
+                .filter_map(physical)
+                .chain(logical_keys.get_just_pressed().filter_map(logical))
+                .collect(),
+            just_released: physical_keys
+                .get_just_released()
+                .filter_map(physical)
+                .chain(logical_keys.get_just_released().filter_map(logical))
+                .collect(),
+        }
     }
 
-    fn update_mouse(&mut self, world: &mut World, input_blocked: bool) {
+    fn update(&mut self, input: Option<&Self>) {
+        match input {
+            Some(input) => *self = input.clone(),
+            None => {
+                self.just_pressed.clear();
+                self.just_released = std::mem::take(&mut self.pressed);
+            }
+        }
+    }
+
+    fn clear_just(&mut self) {
+        self.just_pressed.clear();
+        self.just_released.clear();
+    }
+}
+
+#[derive(Clone, Default)]
+struct Mouse {
+    pressed: MouseButtons,
+    just_pressed: MouseButtons,
+    just_released: MouseButtons,
+    position: Option<Vec2>,
+    scroll: Vec2,
+}
+
+impl Mouse {
+    fn read(world: &mut World) -> Self {
         fn to_button(button: &MouseButton) -> Option<wit::MouseButton> {
             match button {
                 MouseButton::Left => Some(wit::MouseButton::Left),
@@ -534,17 +576,6 @@ impl WasmHost {
             }
         }
 
-        let (pressed, input_just_pressed, input_just_released) = if input_blocked {
-            (Vec::new(), Vec::new(), Vec::new())
-        } else {
-            let input = world.resource::<ButtonInput<MouseButton>>();
-            (
-                input.get_pressed().filter_map(to_button).collect(),
-                input.get_just_pressed().filter_map(to_button).collect(),
-                input.get_just_released().filter_map(to_button).collect(),
-            )
-        };
-
         let ui_scale = world.resource::<UiScale>().0;
         let position = world
             .query_filtered::<(&Window, &CursorOptions), With<PrimaryWindow>>()
@@ -552,62 +583,45 @@ impl WasmHost {
             .ok()
             .filter(|(_, cursor)| cursor.visible)
             .and_then(|(window, _)| window.cursor_position())
-            .map(|position| wit::fmc::api::math::Vec2::from(position / ui_scale));
+            .map(|position| position / ui_scale);
 
-        let scroll = if input_blocked {
-            Vec2::ZERO
-        } else {
-            world
-                .resource::<AccumulatedMouseScroll>()
-                .to_lines(world.resource::<MouseScrollPixelsPerLine>())
-                .delta
-        };
+        let scroll = world
+            .resource::<AccumulatedMouseScroll>()
+            .to_lines(world.resource::<MouseScrollPixelsPerLine>())
+            .delta;
 
-        self.mouse = wit::Mouse {
-            just_pressed: difference(&pressed, &input_just_pressed, &self.mouse.pressed),
-            just_released: difference(&self.mouse.pressed, &input_just_released, &pressed),
-            pressed,
+        let input = world.resource::<ButtonInput<MouseButton>>();
+        Self {
+            pressed: input.get_pressed().filter_map(to_button).collect(),
+            just_pressed: input.get_just_pressed().filter_map(to_button).collect(),
+            just_released: input.get_just_released().filter_map(to_button).collect(),
             position,
-            scroll: scroll.into(),
-        };
-    }
-}
-
-fn difference<T: PartialEq + Copy>(current: &[T], new: &[T], previous: &[T]) -> Vec<T> {
-    current
-        .iter()
-        .chain(new.iter().filter(|item| !current.contains(item)))
-        .filter(|item| !previous.contains(item))
-        .copied()
-        .collect()
-}
-
-impl wit::Keyboard {
-    fn empty() -> Self {
-        Self {
-            pressed: Vec::new(),
-            just_pressed: Vec::new(),
-            just_released: Vec::new(),
+            scroll,
         }
     }
-}
 
-impl wit::Mouse {
-    fn empty() -> Self {
-        Self {
-            pressed: Vec::new(),
-            just_pressed: Vec::new(),
-            just_released: Vec::new(),
-            position: None,
-            scroll: wit::fmc::api::math::Vec2::from(Vec2::ZERO),
+    fn update(&mut self, input: &Self, blocked: bool) {
+        if blocked {
+            self.just_pressed.clear();
+            self.just_released = std::mem::take(&mut self.pressed);
+            self.position = input.position;
+            self.scroll = Vec2::ZERO;
+        } else {
+            *self = input.clone();
         }
+    }
+
+    fn clear_just(&mut self) {
+        self.just_pressed.clear();
+        self.just_released.clear();
+        self.scroll = Vec2::ZERO;
     }
 }
 
 struct WasmState {
     delta_time: f32,
-    keyboard: wit::Keyboard,
-    mouse: wit::Mouse,
+    inputs: HashMap<PluginId, Input>,
+    capturing: HashSet<PluginId>,
     current_plugin: PluginId,
     subscriptions: HashMap<PluginId, HashSet<String>>,
     plugin_activations: Vec<(String, bool)>,
@@ -618,8 +632,8 @@ impl Default for WasmState {
     fn default() -> Self {
         Self {
             delta_time: 0.0,
-            keyboard: wit::Keyboard::empty(),
-            mouse: wit::Mouse::empty(),
+            inputs: HashMap::new(),
+            capturing: HashSet::new(),
             current_plugin: PluginId::INVALID,
             subscriptions: HashMap::new(),
             plugin_activations: Vec::new(),
@@ -639,7 +653,36 @@ unsafe impl Send for WasmState {}
 unsafe impl Sync for WasmState {}
 impl wit::fmc::api::math::Host for WasmState {}
 impl wit::fmc::api::transform::Host for WasmState {}
-impl wit::fmc::api::input::Host for WasmState {}
+
+impl wit::fmc::api::input::Host for WasmState {
+    fn get_keyboard(&mut self) -> wit::Keyboard {
+        let keyboard = &self.inputs[&self.current_plugin].keyboard;
+        wit::Keyboard {
+            pressed: keyboard.pressed.to_vec(),
+            just_pressed: keyboard.just_pressed.to_vec(),
+            just_released: keyboard.just_released.to_vec(),
+        }
+    }
+
+    fn capture_keyboard(&mut self, capture: bool) {
+        if capture {
+            self.capturing.insert(self.current_plugin);
+        } else {
+            self.capturing.remove(&self.current_plugin);
+        }
+    }
+
+    fn get_mouse(&mut self) -> wit::Mouse {
+        let mouse = &self.inputs[&self.current_plugin].mouse;
+        wit::Mouse {
+            pressed: mouse.pressed.to_vec(),
+            just_pressed: mouse.just_pressed.to_vec(),
+            just_released: mouse.just_released.to_vec(),
+            position: mouse.position.map(Into::into),
+            scroll: mouse.scroll.into(),
+        }
+    }
+}
 
 impl wit::fmc::api::camera::Host for WasmState {
     fn get_transform(&mut self) -> wit::Transform {
@@ -966,11 +1009,14 @@ impl wit::fmc::api::ui::Host for WasmState {
             return;
         };
 
+        let color = match color {
+            wit::fmc::api::ui::Color::Srgba((r, g, b, a)) => Color::srgba(r, g, b, a),
+            wit::fmc::api::ui::Color::LinearRgba((r, g, b, a)) => Color::linear_rgba(r, g, b, a),
+        };
+
         self.world()
             .entity_mut(entity)
-            .insert(BackgroundColor(Color::linear_rgba(
-                color.r, color.g, color.b, color.a,
-            )));
+            .insert(BackgroundColor(color));
     }
 
     fn set_transform(&mut self, node: u64, transform: wit::fmc::api::ui::NodeTransform) {
@@ -1020,7 +1066,7 @@ impl wit::fmc::api::ui::Host for WasmState {
     fn unfocus_textbox(&mut self) {
         let world = self.world();
         let focused: Vec<Entity> = world
-            .query_filtered::<Entity, With<TextBoxFocus>>()
+            .query_filtered::<Entity, (With<TextBoxFocus>, With<InterfaceNode>)>()
             .iter(world)
             .collect();
         for focused_entity in focused {
@@ -1090,14 +1136,6 @@ impl wit::PluginImports for WasmState {
                 .with_speed(speed)
                 .with_volume(Volume::Linear(volume.clamp(0.0, 1.0))),
         ));
-    }
-
-    fn get_keyboard(&mut self) -> wit::Keyboard {
-        self.keyboard.clone()
-    }
-
-    fn get_mouse(&mut self) -> wit::Mouse {
-        self.mouse.clone()
     }
 
     fn get_block(&mut self, block_position: wit::IVec3) -> Option<wit::BlockId> {

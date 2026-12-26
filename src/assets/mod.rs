@@ -8,6 +8,7 @@ mod plugins;
 
 pub use block_textures::BlockTextures;
 pub use materials::Materials;
+pub use plugins::PluginSystems;
 
 // Assets are downloaded at connection over in 'src/networking.rs'. It matches the asset hash from
 // the server config with the clients stored assets, and requests them if it doesn't have them.

@@ -1,6 +1,7 @@
 use bevy::{
     audio::{AudioPlugin, SpatialScale},
     diagnostic::{FrameTimeDiagnosticsPlugin, LogDiagnosticsPlugin},
+    input::keyboard::Key,
     prelude::*,
     window::{PresentMode, WindowFocused},
 };
@@ -80,10 +81,12 @@ fn main() {
 fn fix_keys_not_released_on_focus_loss(
     mut focus_events: MessageReader<WindowFocused>,
     mut key_input: ResMut<ButtonInput<KeyCode>>,
+    mut logical_key_input: ResMut<ButtonInput<Key>>,
 ) {
     for event in focus_events.read() {
         if !event.focused {
             key_input.bypass_change_detection().release_all();
+            logical_key_input.bypass_change_detection().release_all();
         }
     }
 }

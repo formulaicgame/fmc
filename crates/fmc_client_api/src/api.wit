@@ -66,9 +66,8 @@ interface input {
         n, o, p, q, r, s, t, u, v, w, x, y, z,
         digit0, digit1, digit2, digit3, digit4,
         digit5, digit6, digit7, digit8, digit9,
-        shift-left, shift-right, control-left, control-right,
-        alt-left, alt-right, super-left, super-right,
-        space, enter, tab, backspace, delete,
+        shift, control, alt, super,
+        space, enter, tab, backspace, delete, escape, slash,
         arrow-up, arrow-down, arrow-left, arrow-right,
         f1, f2, f3, f4, f5, f6, f7, f8, f9, f10, f11, f12
     }
@@ -92,6 +91,11 @@ interface input {
         position: option<vec2>,
         scroll: vec2
     }
+
+    get-keyboard: func() -> keyboard;
+    capture-keyboard: func(capture: bool);
+
+    get-mouse: func() -> mouse;
 }
 
 interface ui {
@@ -100,11 +104,9 @@ interface ui {
 
     type node = u64;
 
-    record color {
-        r: f32,
-        g: f32,
-        b: f32,
-        a: f32
+    variant color {
+        srgba(tuple<f32, f32, f32, f32>),
+        linear-rgba(tuple<f32, f32, f32, f32>)
     }
 
     record node-transform {
@@ -153,9 +155,7 @@ interface ui {
         released(pointer),
         entered(target),
         left(target),
-        text-changed(text-input),
-        text-submitted(text-input),
-        focus(bool)
+        text-changed(text-input)
     }
 }
 
@@ -190,10 +190,8 @@ world plugin {
     import play-sound: func(sound: string, position: option<vec3>, volume: f32, speed: f32);
 
     import camera;
+    import input;
     import ui;
-
-    import get-keyboard: func() -> keyboard;
-    import get-mouse: func() -> mouse;
 
     /// Get the id of a block in the world map
     import get-block: func(block-position: i-vec3) -> option<block-id>;

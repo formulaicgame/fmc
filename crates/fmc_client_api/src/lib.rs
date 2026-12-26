@@ -51,6 +51,10 @@ mod wit {
     wit_bindgen::generate!({
         skip: ["init-plugin"],
         path: "./src/api.wit",
+        additional_type_attributes: {
+            "fmc:api/input/keyboard": [#[derive(Default)]],
+            "fmc:api/input/mouse": [#[derive(Default)]],
+        },
         with: {
             "fmc:api/math": crate::math,
             "fmc:api/transform": crate::transform
@@ -76,8 +80,7 @@ mod wit {
             match self {
                 Self::Pressed(pointer) | Self::Released(pointer) => pointer.target.as_ref(),
                 Self::Entered(target) | Self::Left(target) => Some(target),
-                Self::TextChanged(input) | Self::TextSubmitted(input) => Some(&input.target),
-                Self::Focus(_) => None,
+                Self::TextChanged(input) => Some(&input.target),
             }
         }
 
@@ -109,11 +112,11 @@ pub use wit::{
     delta_time, disable_plugin, enable_plugin,
     fmc::api::{
         camera,
-        input::{Key, Keyboard, Mouse, MouseButton},
+        input::{self, Key, Keyboard, Mouse, MouseButton},
         ui,
     },
-    get_block, get_block_state, get_keyboard, get_model_transform, get_models, get_mouse,
-    get_player_position, log, play_sound, set_player_position,
+    get_block, get_block_state, get_model_transform, get_models, get_player_position, log,
+    play_sound, set_player_position,
 };
 
 pub fn send_server_data(data: PluginData) {
