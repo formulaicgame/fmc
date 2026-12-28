@@ -2,32 +2,39 @@ use glam::{DVec3, Quat, Vec3, Vec4};
 
 use crate::prelude::*;
 
-/// Spawn a new model.
 #[cfg_attr(feature = "bevy", derive(Message))]
 #[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
-pub struct NewModel {
-    /// Id used to reference it when updating. If the same id is sent twice, the old model will be
-    /// replaced.
-    pub model_id: u32,
-    /// Inherit position/rotation from another model. If the parent transform changes, this model
-    /// will change in the same way.
-    pub parent_id: Option<u32>,
-    /// The bone the of the parent the model should be attached to.
-    pub parent_bone: Option<usize>,
-    /// Position of the model
-    pub position: DVec3,
-    /// Rotation of the model
-    pub rotation: Quat,
-    /// Scale of the model
-    pub scale: Vec3,
-    /// Id of asset that should be used to render the model
-    pub asset: u32,
+pub enum Model {
+    /// Spawn a new model.
+    Spawn {
+        /// Id used to reference it when updating. If the same id is sent twice, the old model will
+        /// be replaced.
+        model_id: u32,
+        /// Inherit position/rotation from another model. If the parent transform changes, this
+        /// model will change in the same way.
+        parent_id: Option<u32>,
+        /// The bone the of the parent the model should be attached to.
+        parent_bone: Option<usize>,
+        /// Position of the model
+        position: DVec3,
+        /// Rotation of the model
+        rotation: Quat,
+        /// Scale of the model
+        scale: Vec3,
+        /// Id of asset that should be used to render the model
+        asset: u32,
+    },
+    /// Delete an existing model.
+    Delete {
+        /// Id of the model
+        model_id: u32,
+    },
 }
 
 /// Spawn a custom model that is not part of the assets
 #[cfg_attr(feature = "bevy", derive(Message))]
 #[derive(ClientBound, Serialize, Deserialize, Debug, Clone, Default)]
-pub struct SpawnCustomModel {
+pub struct CustomModel {
     /// Id used to reference it when updating. If the same id is sent twice, the old model will be
     /// replaced.
     pub model_id: u32,
@@ -62,14 +69,6 @@ pub struct SpawnCustomModel {
     pub material_double_sided: bool,
 }
 
-/// Delete an existing model.
-#[cfg_attr(feature = "bevy", derive(Message))]
-#[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
-pub struct DeleteModel {
-    /// Id of the model
-    pub model_id: u32,
-}
-
 /// Update the asset used by a model.
 #[cfg_attr(feature = "bevy", derive(Message))]
 #[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
@@ -97,18 +96,45 @@ pub struct ModelTransform {
 /// Play an animation of a model
 #[cfg_attr(feature = "bevy", derive(Message))]
 #[derive(ClientBound, Serialize, Deserialize, Debug, Clone)]
-pub struct ModelPlayAnimation {
-    /// Id of the model
-    pub model_id: u32,
-    /// Index of the animation
-    pub animation_index: u32,
-    /// Restart the animation if it's already playing
-    pub restart: bool,
-    /// Makes the animation loop
-    pub repeat: bool,
-    /// Replace an old animation with this one,
-    /// (animation_index, transition_time)
-    pub transition: Option<(u32, f32)>,
+pub enum ModelAnimation {
+    Start {
+        /// Id of the model
+        model_id: u32,
+        /// Index of the animation
+        animation_index: u32,
+        /// Restart the animation if it's already playing
+        restart: bool,
+        /// Makes the animation loop
+        repeat: bool,
+        /// Replace an old animation with this one,
+        /// (animation_index, transition_time)
+        transition: Option<(u32, f32)>,
+    },
+    Stop {
+        /// Id of the model
+        model_id: u32,
+        /// Index of the animation
+        animation_index: u32,
+    },
+}
+
+impl ModelAnimation {
+    pub fn model_id(&self) -> u32 {
+        match self {
+            Self::Start { model_id, .. } | Self::Stop { model_id, .. } => *model_id,
+        }
+    }
+
+    pub fn index(&self) -> u32 {
+        match self {
+            Self::Start {
+                animation_index, ..
+            }
+            | Self::Stop {
+                animation_index, ..
+            } => *animation_index,
+        }
+    }
 }
 
 /// Update the state of one of a model's bones

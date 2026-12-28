@@ -6,4 +6,4 @@ cargo build --release --target wasm32-unknown-unknown
 wasm-tools component new target/wasm32-unknown-unknown/release/client_plugin.wasm -o client_plugin.wasm
 ```
 
-Then move `client_plugin.wasm` to `assets/client/plugin` in the server files
+Then move `client_plugin.wasm` to `assets/client/plugins` in the server files

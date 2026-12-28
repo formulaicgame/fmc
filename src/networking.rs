@@ -36,14 +36,13 @@ impl Plugin for ClientPlugin {
             .add_message::<messages::BlockMaterialUpdate>()
             .add_message::<messages::Chunk>()
             .add_message::<messages::BlockUpdates>()
-            .add_message::<messages::NewModel>()
-            .add_message::<messages::DeleteModel>()
-            .add_message::<messages::ModelPlayAnimation>()
+            .add_message::<messages::Model>()
+            .add_message::<messages::CustomModel>()
+            .add_message::<messages::ModelAnimation>()
             .add_message::<messages::ModelUpdateAsset>()
             .add_message::<messages::ModelTransform>()
             .add_message::<messages::ModelBone>()
             .add_message::<messages::ModelColor>()
-            .add_message::<messages::SpawnCustomModel>()
             .add_message::<messages::PlayerPosition>()
             .add_message::<messages::PlayerRotation>()
             .add_message::<messages::GuiSetting>()
@@ -532,13 +531,12 @@ struct MessageWriters<'w> {
     block_material_update: MessageWriter<'w, messages::BlockMaterialUpdate>,
     chunk: MessageWriter<'w, messages::Chunk>,
     block_updates: MessageWriter<'w, messages::BlockUpdates>,
-    new_model: MessageWriter<'w, messages::NewModel>,
-    delete_model: MessageWriter<'w, messages::DeleteModel>,
-    model_play_animation: MessageWriter<'w, messages::ModelPlayAnimation>,
+    model: MessageWriter<'w, messages::Model>,
+    custom_model: MessageWriter<'w, messages::CustomModel>,
+    model_animation: MessageWriter<'w, messages::ModelAnimation>,
     model_update_asset: MessageWriter<'w, messages::ModelUpdateAsset>,
     model_transform: MessageWriter<'w, messages::ModelTransform>,
     model_bone: MessageWriter<'w, messages::ModelBone>,
-    spawn_custom_model: MessageWriter<'w, messages::SpawnCustomModel>,
     model_color: MessageWriter<'w, messages::ModelColor>,
     player_position: MessageWriter<'w, messages::PlayerPosition>,
     player_rotation: MessageWriter<'w, messages::PlayerRotation>,
@@ -590,13 +588,12 @@ fn read_messages(net: ResMut<NetworkClient>, mut message_writers: MessageWriters
             BlockMaterialUpdate => receive!(block_material_update),
             Chunk => receive!(chunk),
             BlockUpdates => receive!(block_updates),
-            NewModel => receive!(new_model),
-            DeleteModel => receive!(delete_model),
-            ModelPlayAnimation => receive!(model_play_animation),
+            Model => receive!(model),
+            CustomModel => receive!(custom_model),
+            ModelAnimation => receive!(model_animation),
             ModelUpdateAsset => receive!(model_update_asset),
             ModelTransform => receive!(model_transform),
             ModelBone => receive!(model_bone),
-            SpawnCustomModel => receive!(spawn_custom_model),
             ModelColor => receive!(model_color),
             PlayerPosition => receive!(player_position),
             PlayerRotation => receive!(player_rotation),

@@ -354,28 +354,52 @@ impl Bone {
     }
 }
 
-pub struct Animation {
-    restart: bool,
-    animation_index: u32,
-    repeat: bool,
-    transition_from: Option<u32>,
-    transition_duration: f32,
+pub enum Animation {
+    Play {
+        animation_index: u32,
+        restart: bool,
+        repeat: bool,
+        transition: Option<(u32, f32)>,
+    },
+    Stop {
+        animation_index: u32,
+    },
 }
 
 impl Animation {
+    fn index(&self) -> u32 {
+        match self {
+            Self::Play {
+                animation_index, ..
+            }
+            | Self::Stop { animation_index } => *animation_index,
+        }
+    }
+
+    #[track_caller]
     pub fn repeat(&mut self) -> &mut Self {
-        self.repeat = true;
+        let Self::Play { repeat, .. } = self else {
+            panic!("'repeat' can only be used when playing an animation");
+        };
+        *repeat = true;
         self
     }
 
+    #[track_caller]
     pub fn restart(&mut self) -> &mut Self {
-        self.restart = true;
+        let Self::Play { restart, .. } = self else {
+            panic!("'restart' can only be used when playing an animation");
+        };
+        *restart = true;
         self
     }
 
+    #[track_caller]
     pub fn transition(&mut self, from: u32, duration: f32) -> &mut Self {
-        self.transition_from = Some(from);
-        self.transition_duration = duration;
+        let Self::Play { transition, .. } = self else {
+            panic!("'transition' can only be used when playing an animation");
+        };
+        *transition = Some((from, duration));
         self
     }
 }
@@ -393,26 +417,23 @@ pub struct AnimationPlayer {
 
 impl AnimationPlayer {
     pub fn play(&mut self, animation_index: u32) -> &mut Animation {
-        self.animation_queue.push(Animation {
-            restart: false,
+        self.animation_queue.push(Animation::Play {
             animation_index,
+            restart: false,
             repeat: false,
-            transition_from: None,
-            transition_duration: 0.0,
+            transition: None,
         });
         self.animation_queue.last_mut().unwrap()
     }
 
-    /// Animations always run to completion, but this lets you 'stop' one if it is
-    /// a repeating animation.
+    pub fn finish(&mut self, animation_index: u32) {
+        self.play(animation_index);
+    }
+
+    /// Stops the animation immediately.
     pub fn stop(&mut self, animation_index: u32) {
-        self.animation_queue.push(Animation {
-            restart: false,
-            animation_index,
-            repeat: false,
-            transition_from: None,
-            transition_duration: 0.0,
-        });
+        self.animation_queue
+            .push(Animation::Stop { animation_index });
     }
 
     pub fn set_target(&mut self, target: Entity) {
@@ -486,7 +507,7 @@ fn remove_models(
         if let Some(subs) = chunk_subscriptions.get_subscribers(&chunk_position) {
             net.send_many(
                 subs,
-                messages::DeleteModel {
+                messages::Model::Delete {
                     model_id: entity.index_u32(),
                 },
             );
@@ -609,7 +630,7 @@ fn send_models(
                 Model::Asset(model_id) => {
                     net.send_many(
                         observers.filter(subs),
-                        messages::NewModel {
+                        messages::Model::Spawn {
                             model_id: entity.index_u32(),
                             parent_id: maybe_parent.map(|p| p.parent().index_u32()),
                             parent_bone: maybe_bone.map(|b| b.bone_id),
@@ -632,7 +653,7 @@ fn send_models(
                     material_double_sided,
                 } => net.send_many(
                     observers.filter(subs),
-                    messages::SpawnCustomModel {
+                    messages::CustomModel {
                         model_id: entity.index_u32(),
                         parent_id: maybe_parent.map(|p| p.parent().index_u32()),
                         parent_bone: maybe_bone.map(|b| b.bone_id),
@@ -668,7 +689,7 @@ fn send_models(
         } else {
             net.send_many(
                 observers.filter(subs),
-                messages::DeleteModel {
+                messages::Model::Delete {
                     model_id: entity.index_u32(),
                 },
             );
@@ -715,7 +736,7 @@ fn send_models_on_chunk_subscription(
                 Model::Asset(model_id) => {
                     net.send_one(
                         chunk_sub.player_entity,
-                        messages::NewModel {
+                        messages::Model::Spawn {
                             parent_id: maybe_parent.map(|p| p.parent().index_u32()),
                             parent_bone: maybe_bone.map(|b| b.bone_id),
                             model_id: entity.index_u32(),
@@ -738,7 +759,7 @@ fn send_models_on_chunk_subscription(
                     material_double_sided,
                 } => net.send_one(
                     chunk_sub.player_entity,
-                    messages::SpawnCustomModel {
+                    messages::CustomModel {
                         model_id: entity.index_u32(),
                         parent_id: maybe_parent.map(|p| p.parent().index_u32()),
                         parent_bone: maybe_bone.map(|b| b.bone_id),
@@ -759,16 +780,24 @@ fn send_models_on_chunk_subscription(
             }
 
             for animation in animation_player.playing.iter() {
+                let Animation::Play {
+                    animation_index,
+                    restart,
+                    repeat,
+                    transition,
+                } = *animation
+                else {
+                    unreachable!();
+                };
+
                 net.send_one(
                     chunk_sub.player_entity,
-                    messages::ModelPlayAnimation {
+                    messages::ModelAnimation::Start {
                         model_id: animation_player.target.unwrap_or(entity).index_u32(),
-                        animation_index: animation.animation_index,
-                        restart: animation.restart,
-                        repeat: animation.repeat,
-                        transition: animation
-                            .transition_from
-                            .and_then(|from| Some((from, animation.transition_duration))),
+                        animation_index,
+                        restart,
+                        repeat,
+                        transition,
                     },
                 );
             }
@@ -829,34 +858,59 @@ fn send_animations(
     net: Res<Server>,
     chunk_subscriptions: Res<ChunkSubscriptions>,
     mut animation_query: Query<
-        (Entity, &mut AnimationPlayer, &Transform),
+        (Entity, &mut AnimationPlayer, &Observers, &GlobalTransform),
         Changed<AnimationPlayer>,
     >,
 ) {
-    for (entity, mut animation_player, transform) in animation_query.iter_mut() {
-        let chunk_position = ChunkPosition::from(transform.translation);
-
-        let Some(subs) = chunk_subscriptions.get_subscribers(&chunk_position) else {
-            animation_player.animation_queue.clear();
-            continue;
-        };
+    for (entity, animation_player, observers, global_transform) in animation_query.iter_mut() {
+        let chunk_position = ChunkPosition::from(global_transform.translation());
+        let subs = chunk_subscriptions.get_subscribers(&chunk_position);
 
         // split borrow
         let animation_player = animation_player.into_inner();
 
         for animation in animation_player.animation_queue.drain(..) {
-            net.send_many(
-                subs,
-                messages::ModelPlayAnimation {
-                    model_id: animation_player.target.unwrap_or(entity).index_u32(),
-                    animation_index: animation.animation_index,
-                    restart: animation.restart,
-                    repeat: animation.repeat,
-                    transition: animation
-                        .transition_from
-                        .and_then(|from| Some((from, animation.transition_duration))),
+            let model_id = animation_player.target.unwrap_or(entity).index_u32();
+            let message = match animation {
+                Animation::Play {
+                    animation_index,
+                    restart,
+                    repeat,
+                    transition,
+                } => messages::ModelAnimation::Start {
+                    model_id,
+                    animation_index,
+                    restart,
+                    repeat,
+                    transition,
                 },
-            );
+                Animation::Stop { animation_index } => messages::ModelAnimation::Stop {
+                    model_id,
+                    animation_index,
+                },
+            };
+
+            if let Some(subs) = subs {
+                net.send_many(observers.filter(subs), message);
+            }
+
+            let from = match animation {
+                Animation::Play { transition, .. } => transition.map(|(from, _)| from),
+                Animation::Stop { .. } => None,
+            };
+
+            // TODO: It makes sense for the animation player to take care of this internally as the
+            // animations are queued, but we return an Animation from ::play, which you further chain
+            // .repeat() an so on. Animation doesn't have &mut self on AnimationPlayer anymore by then.
+            // The Animation enum itself isn't optimal. repeat etc has to guard against calling it
+            // on Animation::Stop because a consumer can construct it on their own.
+            animation_player.playing.retain(|playing| {
+                playing.index() != animation.index() && Some(playing.index()) != from
+            });
+
+            if let Animation::Play { .. } = animation {
+                animation_player.playing.push(animation);
+            }
         }
     }
 }

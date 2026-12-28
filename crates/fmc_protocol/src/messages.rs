@@ -11,8 +11,7 @@ pub use crate::chunk::Chunk;
 pub use crate::blocks::BlockUpdates;
 
 pub use crate::models::{
-    DeleteModel, ModelBone, ModelColor, ModelPlayAnimation, ModelTransform, ModelUpdateAsset,
-    NewModel, SpawnCustomModel,
+    CustomModel, Model, ModelAnimation, ModelBone, ModelColor, ModelTransform, ModelUpdateAsset,
 };
 
 pub use crate::player::{LeftClick, PlayerPosition, PlayerRotation, RenderDistance, RightClick};

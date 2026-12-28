@@ -319,76 +319,99 @@ fn handle_normal_models(
     gltf_assets: Res<Assets<Gltf>>,
     bones_query: Query<&Bones>,
     mut model_entities: ResMut<ModelEntities>,
-    mut deleted_models: MessageReader<messages::DeleteModel>,
-    mut new_models: MessageReader<messages::NewModel>,
-    mut child_cache: Local<ChildModelCache<messages::NewModel>>,
+    mut model_messages: MessageReader<messages::Model>,
+    mut child_cache: Local<ChildModelCache<messages::Model>>,
 ) {
-    for deleted_model in deleted_models.read() {
-        child_cache.remove(&deleted_model.model_id);
+    for message in model_messages.read() {
+        match *message {
+            messages::Model::Spawn {
+                model_id,
+                parent_id,
+                position,
+                rotation,
+                scale,
+                asset,
+                ..
+            } => {
+                // Server may send same id with intent to replace, in which case we delete and add anew
+                if let Some(old_entity) = model_entities.remove(model_id) {
+                    commands.entity(old_entity).despawn();
+                }
 
-        if let Some(entity) = model_entities.remove(deleted_model.model_id) {
-            commands.entity(entity).despawn();
+                if parent_id.is_some() {
+                    child_cache.insert(
+                        model_id,
+                        (Timer::from_seconds(5.0, TimerMode::Once), message.clone()),
+                    );
+                    continue;
+                }
+
+                let Some(model_config) = models.get_config(&asset) else {
+                    net.disconnect(format!(
+                        "Server sent model asset id that doesn't exist, id: {}",
+                        asset,
+                    ));
+                    return;
+                };
+
+                let Some(gltf) = gltf_assets.get(&model_config.gltf_handle) else {
+                    continue;
+                };
+
+                let entity = commands
+                    .spawn((
+                        WorldAssetRoot(gltf.scenes[0].clone()),
+                        Transform {
+                            translation: origin.to_local(position),
+                            rotation,
+                            scale,
+                        },
+                        Model::Asset(asset),
+                        AnimationGraphHandle(model_config.animation_graph.clone().unwrap()),
+                        AnimationPlayer::default(),
+                        AnimationTransitions::default(),
+                        TransformInterpolator::default(),
+                        MovesWithOrigin,
+                    ))
+                    .id();
+
+                model_entities.insert(model_id, entity);
+            }
+            messages::Model::Delete { model_id } => {
+                child_cache.remove(&model_id);
+
+                if let Some(entity) = model_entities.remove(model_id) {
+                    commands.entity(entity).despawn();
+                }
+            }
         }
     }
 
-    for new_model in new_models.read() {
-        // Server may send same id with intent to replace, in which case we delete and add anew
-        if let Some(old_entity) = model_entities.remove(new_model.model_id) {
-            commands.entity(old_entity).despawn();
-        }
-
-        if new_model.parent_id.is_some() {
-            child_cache.insert(
-                new_model.model_id,
-                (Timer::from_seconds(5.0, TimerMode::Once), new_model.clone()),
-            );
-            continue;
-        }
-
-        let Some(model_config) = models.get_config(&new_model.asset) else {
-            net.disconnect(format!(
-                "Server sent model asset id that doesn't exist, id: {}",
-                new_model.asset,
-            ));
-            return;
-        };
-
-        let Some(gltf) = gltf_assets.get(&model_config.gltf_handle) else {
-            continue;
-        };
-
-        let entity = commands
-            .spawn((
-                WorldAssetRoot(gltf.scenes[0].clone()),
-                Transform {
-                    translation: origin.to_local(new_model.position),
-                    rotation: new_model.rotation,
-                    scale: new_model.scale,
-                },
-                Model::Asset(new_model.asset),
-                AnimationGraphHandle(model_config.animation_graph.clone().unwrap()),
-                AnimationPlayer::default(),
-                AnimationTransitions::default(),
-                TransformInterpolator::default(),
-                MovesWithOrigin,
-            ))
-            .id();
-
-        model_entities.insert(new_model.model_id, entity);
-    }
-
-    child_cache.retain(|_key, (timer, new_model)| {
+    child_cache.retain(|_key, (timer, child_model)| {
         if timer.tick(time.delta()).just_finished() {
             warn!("Failed to spawn child model");
             return false;
         }
 
-        let parent_id = new_model.parent_id.unwrap();
+        let messages::Model::Spawn {
+            model_id,
+            parent_id,
+            parent_bone,
+            position,
+            rotation,
+            scale,
+            asset,
+        } = *child_model
+        else {
+            unreachable!();
+        };
+
+        let parent_id = parent_id.unwrap();
         let Some(parent_entity) = model_entities.get_entity(&parent_id) else {
             return true;
         };
 
-        let parent_entity = if let Some(bone_id) = new_model.parent_bone {
+        let parent_entity = if let Some(bone_id) = parent_bone {
             let Ok(bones) = bones_query.get(parent_entity) else {
                 return true;
             };
@@ -401,10 +424,10 @@ fn handle_normal_models(
             parent_entity
         };
 
-        let Some(model_config) = models.get_config(&new_model.asset) else {
+        let Some(model_config) = models.get_config(&asset) else {
             net.disconnect(format!(
                 "Server sent model asset id that doesn't exist, id: {}",
-                new_model.asset,
+                asset,
             ));
             return false;
         };
@@ -419,11 +442,11 @@ fn handle_normal_models(
                 .spawn((
                     WorldAssetRoot(gltf.scenes[0].clone()),
                     Transform {
-                        translation: new_model.position.as_vec3(),
-                        rotation: new_model.rotation,
-                        scale: new_model.scale,
+                        translation: position.as_vec3(),
+                        rotation,
+                        scale,
                     },
-                    Model::Asset(new_model.asset),
+                    Model::Asset(asset),
                     AnimationGraphHandle(model_config.animation_graph.clone().unwrap()),
                     AnimationPlayer::default(),
                     AnimationTransitions::default(),
@@ -431,7 +454,7 @@ fn handle_normal_models(
                 ))
                 .id();
 
-            model_entities.insert(new_model.model_id, entity);
+            model_entities.insert(model_id, entity);
         });
 
         false
@@ -455,13 +478,15 @@ fn handle_custom_models(
     origin: Res<Origin>,
     bones_query: Query<&Bones>,
     mut model_entities: ResMut<ModelEntities>,
-    mut new_models: MessageReader<messages::SpawnCustomModel>,
-    mut deleted_models: MessageReader<messages::DeleteModel>,
-    mut child_cache: Local<ChildModelCache<messages::SpawnCustomModel>>,
+    mut new_models: MessageReader<messages::CustomModel>,
+    mut model_messages: MessageReader<messages::Model>,
+    mut child_cache: Local<ChildModelCache<messages::CustomModel>>,
     mut texture_cache: Local<TextureCache>,
 ) {
-    for deleted_model in deleted_models.read() {
-        child_cache.remove(&deleted_model.model_id);
+    for message in model_messages.read() {
+        if let messages::Model::Delete { model_id } = message {
+            child_cache.remove(model_id);
+        }
     }
 
     for custom_model in new_models.read() {
@@ -564,7 +589,7 @@ fn handle_custom_models(
 }
 
 fn build_custom_model(
-    custom_model: &messages::SpawnCustomModel,
+    custom_model: &messages::CustomModel,
     asset_server: &AssetServer,
     materials: &mut Assets<StandardMaterial>,
     meshes: &mut Assets<Mesh>,
@@ -702,14 +727,16 @@ fn handle_model_transforms(
 fn handle_model_bones(
     time: Res<Time>,
     model_entities: Res<ModelEntities>,
-    mut deleted_models: MessageReader<messages::DeleteModel>,
+    mut model_messages: MessageReader<messages::Model>,
     mut bone_updates: MessageReader<messages::ModelBone>,
     mut model_query: Query<(&mut TransformInterpolator, &Bones), With<Model>>,
     mut visibility_query: Query<&mut Visibility>,
     mut pending: Local<Vec<(Timer, messages::ModelBone)>>,
 ) {
-    for deleted_model in deleted_models.read() {
-        pending.retain(|(_, update)| update.model_id != deleted_model.model_id);
+    for message in model_messages.read() {
+        if let messages::Model::Delete { model_id } = message {
+            pending.retain(|(_, update)| update.model_id != *model_id);
+        }
     }
 
     pending.extend(
@@ -811,14 +838,34 @@ fn play_animations(
         (&mut Model, &mut AnimationPlayer, &mut AnimationTransitions),
         With<AnimationGraphHandle>,
     >,
-    mut animation_events: MessageReader<messages::ModelPlayAnimation>,
+    time: Res<Time>,
+    mut model_messages: MessageReader<messages::Model>,
+    mut animation_events: MessageReader<messages::ModelAnimation>,
+    mut pending: Local<Vec<(Timer, messages::ModelAnimation)>>,
 ) {
-    for animation in animation_events.read() {
-        let Some(model_entity) = model_entities.get_entity(&animation.model_id) else {
+    for message in model_messages.read() {
+        let (messages::Model::Spawn { model_id, .. } | messages::Model::Delete { model_id }) =
+            message;
+        pending.retain(|(_, animation)| animation.model_id() != *model_id);
+    }
+
+    pending.extend(
+        animation_events
+            .read()
+            .map(|animation| (Timer::from_seconds(5.0, TimerMode::Once), animation.clone())),
+    );
+
+    pending.retain_mut(|(timer, animation)| {
+        if timer.tick(time.delta()).just_finished() {
             // net.disconnect(
             //     "The server tried to play an animation for an entity that doesn't exist.",
             // );
-            continue;
+            warn!("Failed to play animation, the model never finished loading");
+            return false;
+        }
+
+        let Some(model_entity) = model_entities.get_entity(&animation.model_id()) else {
+            return true;
         };
 
         let (model, mut animation_player, mut transition) =
@@ -826,24 +873,32 @@ fn play_animations(
 
         let Model::Asset(model_asset_id) = *model else {
             // TODO: Disconnect
-            continue;
+            return false;
         };
 
         let model_config = models.get_config(&model_asset_id).unwrap();
 
-        let Some(animation_index) = model_config
-            .animations
-            .get(animation.animation_index as usize)
-        else {
+        let Some(animation_index) = model_config.animations.get(animation.index() as usize) else {
             // TODO: Need to print the name of the model in the error message for debugging.
             // net.disconnect(format!(
             //     "The server sent an animation that doesn't exist. Animation index was '{}'",
             //     animation.animation_index
             // ));
-            return;
+            return false;
         };
 
-        let active_animation = if let Some((from_animation, duration)) = animation.transition {
+        let messages::ModelAnimation::Start {
+            restart,
+            repeat,
+            transition: transition_from,
+            ..
+        } = *animation
+        else {
+            animation_player.stop(*animation_index);
+            return false;
+        };
+
+        let active_animation = if let Some((from_animation, duration)) = transition_from {
             let Some(from_animation_index) = model_config.animations.get(from_animation as usize)
             else {
                 // TODO: Need to print the name of the model in the error message for debugging.
@@ -851,7 +906,7 @@ fn play_animations(
                 //     "The server sent an animation that doesn't exist. Animation index was '{}'",
                 //     animation.animation_index
                 // ));
-                return;
+                return false;
             };
 
             transition.transition(
@@ -864,13 +919,11 @@ fn play_animations(
             transition.play(&mut animation_player, *animation_index)
         };
 
-        if active_animation.is_finished() || animation.restart {
+        if active_animation.is_finished() || restart {
             active_animation.replay();
         }
 
-        // When the server wants an animation to stop, it sends the same animation but with
-        // repeat=false. Then we complete the current animation cycle and stop.
-        if animation.repeat {
+        if repeat {
             active_animation.repeat();
         } else {
             // TODO: It messes up the last frame
@@ -878,7 +931,9 @@ fn play_animations(
             let count = active_animation.completions() + 1;
             active_animation.set_repeat(RepeatAnimation::Count(count));
         }
-    }
+
+        false
+    });
 }
 
 #[derive(Component)]
