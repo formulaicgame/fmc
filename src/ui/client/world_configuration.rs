@@ -9,7 +9,10 @@ use std::{
     path::{Path, PathBuf},
 };
 
-use crate::{settings::Settings, singleplayer::SinglePlayerServer, ui::text_input::TextBox};
+use crate::{
+    networking::ConnectionEvent, settings::Settings, singleplayer::LocalServer,
+    ui::text_input::TextBox,
+};
 
 use super::{
     BACKGROUND, BASE_SIZE, GuiState, Interface, Interfaces,
@@ -477,10 +480,7 @@ fn build_interface(
     } else {
         // TODO: This should be done where the game is downloaded and placed along all the other
         // server assets so that they do not need to be downloaded from the server on connection.
-        let server_path = Settings::data_dir()
-            .join("fmc_server/server")
-            .with_extension(std::env::consts::EXE_EXTENSION);
-        if !server_path.exists() {
+        if !LocalServer::path().exists() {
             error!("Server executable missing");
             // The main menu should block entering the interface when there is no server, but we check
             // anyway.
@@ -488,15 +488,8 @@ fn build_interface(
         }
 
         let task_pool = AsyncComputeTaskPool::get();
-        configured_world.ui_task = Some(task_pool.spawn(async move {
-            std::process::Command::new(&std::fs::canonicalize(server_path).unwrap())
-                .current_dir(Settings::data_dir().join("fmc_server"))
-                // The server listens for this in order to organize its files differently when running
-                // as a cargo project. We don't want that when running it through the client.
-                .env_remove("CARGO")
-                .arg("--extract-assets")
-                .status()
-        }));
+        configured_world.ui_task =
+            Some(task_pool.spawn(async move { LocalServer::extract_assets() }));
     }
 }
 
@@ -527,7 +520,8 @@ fn handle_asset_extraction_task(
 fn main_buttons(
     mut press: On<PointerPress>,
     configured_world: Res<ConfiguredWorld>,
-    mut singleplayer_server: ResMut<SinglePlayerServer>,
+    mut server: ResMut<LocalServer>,
+    mut connection_events: MessageWriter<ConnectionEvent>,
     mut gui_state: ResMut<NextState<GuiState>>,
     world_name_input: Query<&TextBox, With<WorldName>>,
     buttons: Query<&MainButtons>,
@@ -588,7 +582,14 @@ fn main_buttons(
                     ],
                 )
                 .unwrap();
-            singleplayer_server.start(path);
+
+            if let Err(e) = server.start(&path) {
+                error!("Failed to start server, error: {e}");
+                return;
+            }
+            connection_events.write(ConnectionEvent {
+                address: "127.0.0.1".to_owned(),
+            });
         }
         MainButtons::DeleteWorld => {
             if let Some(path) = &configured_world.path {

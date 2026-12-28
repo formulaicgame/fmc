@@ -11,4 +11,21 @@ fn main() {
     let dest_path = std::path::Path::new(&out_dir).join("assets.tar.zstd");
 
     std::fs::write(dest_path, compressed).unwrap();
+
+    if std::env::var("CARGO_CFG_TARGET_OS").unwrap() == "windows" {
+        winresource::WindowsResource::new()
+            .set_manifest(WINDOWS_MANIFEST)
+            .compile()
+            .unwrap();
+    }
 }
+
+const WINDOWS_MANIFEST: &str = r#"<?xml version="1.0" encoding="UTF-8" standalone="yes"?>
+<assembly xmlns="urn:schemas-microsoft-com:asm.v1" manifestVersion="1.0">
+  <application xmlns="urn:schemas-microsoft-com:asm.v3">
+    <windowsSettings>
+      <consoleAllocationPolicy xmlns="http://schemas.microsoft.com/SMI/2024/WindowsSettings">detached</consoleAllocationPolicy>
+    </windowsSettings>
+  </application>
+</assembly>
+"#;

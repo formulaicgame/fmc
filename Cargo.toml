@@ -36,6 +36,7 @@ junction = "2.0.0"
 [build-dependencies]
 tar.workspace = true
 zstd.workspace = true
+winresource = "0.1"
 
 [lints]
 workspace = true

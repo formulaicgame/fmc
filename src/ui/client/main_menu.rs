@@ -18,7 +18,7 @@ use crate::{
     game_state::GameState,
     networking::{ConnectionEvent, Identity},
     settings::Settings,
-    singleplayer::SinglePlayerServer,
+    singleplayer::LocalServer,
     ui::{DOUBLE_CLICK_DELAY, text_input::*},
 };
 
@@ -779,7 +779,7 @@ fn search(
 
 fn play(
     list_item: &ListItem,
-    singleplayer_server: &mut SinglePlayerServer,
+    singleplayer_server: &mut LocalServer,
     server_list: &mut Query<(Entity, &mut ServerList)>,
     connection_events: &mut MessageWriter<ConnectionEvent>,
 ) {
@@ -790,7 +790,13 @@ fn play(
                 file.set_modified(std::time::SystemTime::now());
             }
 
-            singleplayer_server.start(&path);
+            if let Err(e) = singleplayer_server.start(path) {
+                error!("Failed to start server, error: {e}");
+                return;
+            }
+            connection_events.write(ConnectionEvent {
+                address: "127.0.0.1".to_owned(),
+            });
         }
         ListItem::Server(index) => {
             let (_, mut server_list) = server_list.single_mut().unwrap();
@@ -806,7 +812,7 @@ fn play(
 fn list_item_double_press(
     mut press: On<PointerPress>,
     list_items: Query<&ListItem>,
-    mut singleplayer_server: ResMut<SinglePlayerServer>,
+    mut singleplayer_server: ResMut<LocalServer>,
     mut server_list: Query<(Entity, &mut ServerList)>,
     mut connection_events: MessageWriter<ConnectionEvent>,
     mut last_press: Local<Option<(Entity, std::time::Instant)>>,
@@ -842,7 +848,7 @@ fn list_item_buttons(
     mut commands: Commands,
     buttons: Query<&ListItemButton>,
     list_items: Query<&ListItem>,
-    mut singleplayer_server: ResMut<SinglePlayerServer>,
+    mut singleplayer_server: ResMut<LocalServer>,
     mut gui_state: ResMut<NextState<GuiState>>,
     mut configured_world: ResMut<super::world_configuration::ConfiguredWorld>,
     mut server_list: Query<(Entity, &mut ServerList)>,
@@ -929,11 +935,7 @@ fn main_buttons(
 
     match button {
         MainButton::NewWorld => {
-            if Settings::data_dir()
-                .join("fmc_server/server")
-                .with_extension(std::env::consts::EXE_EXTENSION)
-                .exists()
-            {
+            if LocalServer::path().exists() {
                 configured_world.new_world();
                 gui_state.set(GuiState::WorldConfiguration);
             }
