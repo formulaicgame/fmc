@@ -1,5 +1,7 @@
 use bevy::prelude::*;
 
+use crate::game_state::GameState;
+
 mod block_textures;
 mod materials;
 pub mod models;
@@ -17,6 +19,7 @@ pub use plugins::PluginSystems;
 pub enum AssetState {
     #[default]
     Inactive,
+    Downloading,
     Loading,
 }
 
@@ -50,8 +53,13 @@ impl Plugin for AssetPlugin {
                 finish_loading,
             )
                 .chain(),
-        );
+        )
+        .add_systems(OnEnter(GameState::Launcher), reset);
     }
+}
+
+fn reset(mut asset_state: ResMut<NextState<AssetState>>) {
+    asset_state.set(AssetState::Inactive);
 }
 
 fn finish_loading(mut asset_state: ResMut<NextState<AssetState>>) {

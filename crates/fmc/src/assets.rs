@@ -1,4 +1,7 @@
-use std::hash::{DefaultHasher, Hasher};
+use std::{
+    hash::{DefaultHasher, Hash, Hasher},
+    io::Cursor,
+};
 
 use crate::bevy::prelude::*;
 use fmc_protocol::{MessageType, messages};
@@ -82,8 +85,19 @@ fn compress_assets(mut commands: Commands) {
     });
 }
 
-fn hash(data: &[u8]) -> u64 {
-    let mut hasher = DefaultHasher::new();
-    hasher.write(data);
-    hasher.finish()
+fn hash(archive: &[u8]) -> u64 {
+    let mut hash = 0u64;
+    let mut reader = tar::Archive::new(Cursor::new(archive));
+    for entry in reader.entries_with_seek().unwrap() {
+        let entry = entry.unwrap();
+        let start = entry.raw_file_position() as usize;
+        let data = &archive[start..start + entry.size() as usize];
+
+        // New hasher each time so it doesn't depend on order
+        let mut hasher = DefaultHasher::new();
+        entry.path_bytes().hash(&mut hasher);
+        data.hash(&mut hasher);
+        hash = hash.wrapping_add(hasher.finish());
+    }
+    hash
 }

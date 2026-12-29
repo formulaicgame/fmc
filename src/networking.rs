@@ -365,9 +365,9 @@ fn connect(
 fn initialize_connection(
     mut commands: Commands,
     mut net: ResMut<NetworkClient>,
-    mut asset_state: ResMut<NextState<AssetState>>,
+    asset_state: Res<State<AssetState>>,
+    mut next_asset_state: ResMut<NextState<AssetState>>,
     server_config: Option<Res<messages::ServerConfig>>,
-    mut downloading_assets: Local<bool>,
 ) {
     if net.connection.is_none() {
         return;
@@ -378,10 +378,8 @@ fn initialize_connection(
         return;
     }
 
-    if *downloading_assets {
+    if *asset_state.get() == AssetState::Downloading {
         if let Some((message_type, message_data)) = net.next_message() {
-            *downloading_assets = false;
-
             let Ok(asset_response) = bincode::deserialize::<messages::AssetResponse>(message_data)
             else {
                 net.disconnect(format!(
@@ -401,35 +399,16 @@ fn initialize_connection(
             std::fs::create_dir(&server_assets).ok();
             std::fs::create_dir(&path).ok();
 
-            // We symlink the wanted asset path to "server_assets/active" so that all other parts
-            // of the program can assume the assets are located at a static location, even though
-            // they are switched out for each server we connect to. As opposed to registering the
-            // path as a variable and having to pass it around.
-            let link_path = server_assets.join("active");
-            std::fs::remove_dir_all(&link_path).ok();
-
-            #[cfg(target_family = "windows")]
-            {
-                junction::create(&path, &link_path).unwrap();
-            }
-            #[cfg(target_family = "unix")]
-            {
-                std::os::unix::fs::symlink(&asset_hash_hex, &link_path).unwrap();
-            }
-            #[cfg(target_family = "wasm")]
-            {
-                // This is available as a nightly api under std::os::wasi
-                compile_error!("Not implemented for wasm yet");
-            }
-
             let mut archive = tar::Archive::new(asset_response.file.as_slice());
 
-            if let Err(e) = archive.unpack(&link_path) {
+            if let Err(e) = archive.unpack(&path) {
+                std::fs::remove_dir_all(&path).ok();
                 net.disconnect(e.to_string());
                 return;
             }
 
-            asset_state.set(AssetState::Loading);
+            activate_assets(&asset_hash_hex);
+            next_asset_state.set(AssetState::Loading);
         }
     } else {
         if let Some((message_type, message_data)) = net.next_message() {
@@ -449,14 +428,39 @@ fn initialize_connection(
                 .join(&asset_hash_hex);
 
             if path.exists() {
-                asset_state.set(AssetState::Loading);
+                activate_assets(&asset_hash_hex);
+                next_asset_state.set(AssetState::Loading);
             } else {
-                *downloading_assets = true;
+                next_asset_state.set(AssetState::Downloading);
                 net.send_message(messages::AssetRequest);
             }
 
             commands.insert_resource(server_config);
         }
+    }
+}
+
+// We symlink the wanted asset path to "server_assets/active" so that all other parts
+// of the program can assume the assets are located at a static location, even though
+// they are switched out for each server we connect to. As opposed to registering the
+// path as a variable and having to pass it around.
+fn activate_assets(asset_hash_hex: &str) {
+    let server_assets = Settings::data_dir().join("server_assets");
+    let link_path = server_assets.join("active");
+    std::fs::remove_dir_all(&link_path).ok();
+
+    #[cfg(target_family = "windows")]
+    {
+        junction::create(server_assets.join(asset_hash_hex), &link_path).unwrap();
+    }
+    #[cfg(target_family = "unix")]
+    {
+        std::os::unix::fs::symlink(asset_hash_hex, &link_path).unwrap();
+    }
+    #[cfg(target_family = "wasm")]
+    {
+        // This is available as a nightly api under std::os::wasi
+        compile_error!("Not implemented for wasm yet");
     }
 }
 

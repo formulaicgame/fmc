@@ -2,7 +2,6 @@ use bevy::{
     picking::{events::PointerPress, pointer::PointerButton},
     prelude::*,
 };
-use fmc_protocol::messages;
 
 use super::{BACKGROUND, GuiState, Interface, Interfaces};
 use crate::{
@@ -19,15 +18,13 @@ impl Plugin for ConnectionStatusPlugin {
             .add_systems(Startup, setup)
             .add_systems(
                 Update,
-                (
-                    downloading_assets_text.run_if(resource_added::<messages::ServerConfig>),
-                    show_when_disconnected_for_reason.run_if(on_message::<NetworkEvent>),
-                ),
+                show_when_disconnected_for_reason.run_if(on_message::<NetworkEvent>),
             )
             .add_observer(press_cancel)
             .add_systems(OnEnter(GameState::Connecting), show_when_connecting)
             .add_systems(OnEnter(GameState::Playing), hide_on_game_start)
-            .add_systems(OnEnter(AssetState::Loading), loading_assets_text);
+            .add_systems(OnEnter(AssetState::Downloading), asset_status_text)
+            .add_systems(OnEnter(AssetState::Loading), asset_status_text);
     }
 }
 
@@ -101,16 +98,17 @@ fn press_cancel(
     gui_state.set(GuiState::MainMenu);
 }
 
-// TODO: Needs to display progress, but there's no visibility into it at the moment it's a [Local]
-// over in 'src/networking.rs'.
-fn downloading_assets_text(mut status_text: Query<&mut Text, With<StatusText>>) {
-    let mut text = status_text.single_mut().unwrap();
-    *text = Text::new("Downloading assets...");
-}
-
-fn loading_assets_text(mut status_text: Query<&mut Text, With<StatusText>>) {
-    let mut text = status_text.single_mut().unwrap();
-    *text = Text::new("Loading assets...");
+// TODO: Needs to display download progress, but there's no visibility into it at the moment.
+fn asset_status_text(
+    asset_state: Res<State<AssetState>>,
+    mut status_text: Query<&mut Text, With<StatusText>>,
+) {
+    let status = match asset_state.get() {
+        AssetState::Inactive => return,
+        AssetState::Downloading => "Downloading assets...",
+        AssetState::Loading => "Loading assets...",
+    };
+    *status_text.single_mut().unwrap() = Text::new(status);
 }
 
 fn show_when_disconnected_for_reason(
