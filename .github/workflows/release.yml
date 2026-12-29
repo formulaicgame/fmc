@@ -59,14 +59,11 @@ jobs:
       - name: Build
         run: cargo build --release --target ${{ matrix.target }}
 
-      - name: Rename Artifact
-        run: cp ./target/${{ matrix.target }}/release/fmc${{ matrix.file_extension }} ${{ matrix.name }}${{ matrix.file_extension }}
-
       - name: Upload artifact
         uses: actions/upload-artifact@v7
         with:
           name: ${{ matrix.name }}
-          path: ${{ matrix.name }}${{ matrix.file_extension }}
+          path: target/${{ matrix.target }}/release/fmc${{ matrix.file_extension }}
           retention-days: 1
 
   package-macos:
@@ -77,18 +74,18 @@ jobs:
       - uses: actions/download-artifact@v8
         with:
           name: fmc-macos-intel
-          path: macos
+          path: macos/intel
 
       - uses: actions/download-artifact@v8
         with:
           name: fmc-macos-arm
-          path: macos
+          path: macos/arm
 
       - name: Create app bundle
         run: |
           APP=dmg/fmc.app
           mkdir -p "$APP/Contents/MacOS" "$APP/Contents/Resources"
-          lipo -create -output "$APP/Contents/MacOS/fmc" macos/fmc-macos-intel macos/fmc-macos-arm
+          lipo -create -output "$APP/Contents/MacOS/fmc" macos/intel/fmc macos/arm/fmc
           chmod +x "$APP/Contents/MacOS/fmc"
           cat > "$APP/Contents/Info.plist" <<'EOF'
           <?xml version="1.0" encoding="UTF-8"?>
@@ -138,6 +135,13 @@ jobs:
           path: fmc-macos.dmg
           retention-days: 1
 
+      - name: Upload app bundle
+        uses: actions/upload-artifact@v7
+        with:
+          name: fmc-macos-app
+          path: dmg
+          retention-days: 1
+
   publish:
     needs: [build, package-macos]
     runs-on: ubuntu-latest
@@ -155,13 +159,13 @@ jobs:
         with:
           path: artifacts
 
-      - name: Drop per-arch macOS builds
-        run: rm -rf artifacts/fmc-macos-intel artifacts/fmc-macos-arm
+      - name: Drop intermediate macOS builds
+        run: rm -rf artifacts/fmc-macos-intel artifacts/fmc-macos-arm artifacts/fmc-macos-app
 
       - name: Compress Linux and Windows builds
         run: |
-          (cd artifacts/fmc-linux && chmod +x fmc-linux && tar -czf fmc-linux.tar.gz fmc-linux && rm fmc-linux)
-          (cd artifacts/fmc-windows && zip fmc-windows.zip fmc-windows.exe && rm fmc-windows.exe)
+          (cd artifacts/fmc-linux && chmod +x fmc && tar -czf fmc-linux.tar.gz fmc && rm fmc)
+          (cd artifacts/fmc-windows && zip fmc-windows.zip fmc.exe && rm fmc.exe)
 
       - if: github.event_name == 'workflow_dispatch'
         env:
@@ -176,3 +180,31 @@ jobs:
         run: |
           gh release delete $TAG_NAME --yes --cleanup-tag || true
           gh release create "$TAG_NAME" --latest --title "$TAG_NAME" --notes "$TAG_NAME" ./artifacts/*/*
+
+  itch:
+    needs: [build, package-macos]
+    runs-on: ubuntu-latest
+    name: Push to itch.io
+    env:
+      BUTLER_API_KEY: ${{ secrets.BUTLER_API_KEY }}
+      ITCH_TARGET: awowogei/fmc
+    steps:
+      - uses: actions/checkout@v7
+
+      - uses: actions/download-artifact@v8
+        with:
+          path: artifacts
+
+      - name: Install butler
+        run: |
+          curl -fL -o butler.zip https://broth.itch.zone/butler/linux-amd64/LATEST/archive/default
+          unzip butler.zip -d butler
+          chmod +x butler/butler
+
+      - name: Push
+        run: |
+          chmod +x artifacts/fmc-linux/fmc artifacts/fmc-macos-app/fmc.app/Contents/MacOS/fmc
+          for build in fmc-linux fmc-windows fmc-macos-app; do cp LICENSE "artifacts/$build/"; done
+          ./butler/butler push artifacts/fmc-linux "$ITCH_TARGET:linux"
+          ./butler/butler push artifacts/fmc-windows "$ITCH_TARGET:windows"
+          ./butler/butler push artifacts/fmc-macos-app "$ITCH_TARGET:macos"
