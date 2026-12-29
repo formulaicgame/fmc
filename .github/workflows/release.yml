@@ -20,10 +20,10 @@ jobs:
             os: ubuntu-latest
             name: fmc-linux
           - target: x86_64-apple-darwin
-            os: macos-latest
+            os: macos-26-intel
             name: fmc-macos-intel
           - target: aarch64-apple-darwin
-            os: macos-latest
+            os: macos-26-intel
             name: fmc-macos-arm
           - target: x86_64-pc-windows-msvc
             os: windows-latest
@@ -71,7 +71,7 @@ jobs:
 
   package-macos:
     needs: build
-    runs-on: macos-latest
+    runs-on: macos-26-intel
     name: Package macOS
     steps:
       - uses: actions/download-artifact@v8
