@@ -142,17 +142,10 @@ fn create_light_texture(
         texture: OnceLock::new(),
     });
 
-    for (_, material) in block_materials.iter_mut() {
-        material.origin += 0;
-    }
-
-    for (_, material) in model_materials.iter_mut() {
-        material.extension.origin += 0;
-    }
-
-    for (_, material) in particle_materials.iter_mut() {
-        material.origin += 0;
-    }
+    // Force re-specialization
+    for _ in block_materials.iter_mut() {}
+    for _ in model_materials.iter_mut() {}
+    for _ in particle_materials.iter_mut() {}
 }
 
 fn upload_light_regions(
@@ -173,7 +166,11 @@ fn upload_light_regions(
     // Chunk positions are in blocks, so the wrap has to be too.
     let texture_size = IVec3::splat((light_texture.size * SIZE) as i32);
 
-    for (chunk_position, upload) in uploads.drain() {
+    // If there's a lot queued we eat the performance impact. This is for the initial connection for example where
+    // there's simply too many to get through in a reasonable timeframe. Otherwise we batch so the
+    // frametime stays consistent.
+    let limit = uploads.len().div_ceil(32).max(32);
+    for (chunk_position, upload) in uploads.extract_if(|_, _| true).take(limit) {
         let chunk_origin = chunk_position
             .as_ivec3()
             .rem_euclid(texture_size)

@@ -3,15 +3,15 @@ use bevy::{
     mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
     pbr::{ExtendedMaterial, MaterialExtension, MaterialExtensionKey, MaterialExtensionPipeline},
     prelude::*,
-    render::render_resource::*,
+    render::{render_resource::*, storage::ShaderBuffer},
     shader::ShaderRef,
 };
 
 use std::collections::HashMap;
 
+use super::ORIGIN_BUFFER;
 use crate::{
     assets::BlockTextures, game_state::GameState, rendering::light_texture::LIGHT_TEXTURE,
-    world::Origin,
 };
 
 const MODEL_SHADER: &str = "embedded://fmc/rendering/shaders/models.wesl";
@@ -43,7 +43,6 @@ fn cleanup(mut materials: ResMut<ModelMaterials>) {
 fn replace_standard_material(
     mut commands: Commands,
     mut model_materials: ResMut<ModelMaterials>,
-    origin: Res<Origin>,
     material_query: Query<
         (Entity, &MeshMaterial3d<StandardMaterial>),
         Added<MeshMaterial3d<StandardMaterial>>,
@@ -62,7 +61,7 @@ fn replace_standard_material(
                 extension: ModelMaterialExtension {
                     block_textures: block_textures.handle.clone(),
                     light_texture: LIGHT_TEXTURE,
-                    origin: origin.as_ivec3(),
+                    origin: ORIGIN_BUFFER,
                 },
             });
             model_materials.insert(standard_handle.0.clone(), model_material.clone());
@@ -87,8 +86,8 @@ pub struct ModelMaterialExtension {
     #[sampler(34)]
     pub light_texture: Handle<Image>,
 
-    #[uniform(35)]
-    pub origin: IVec3,
+    #[storage(35, read_only)]
+    pub origin: Handle<ShaderBuffer>,
 }
 
 impl ModelMaterialExtension {

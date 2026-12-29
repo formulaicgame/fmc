@@ -136,7 +136,6 @@ fn vertex(vertex: Vertex) -> VertexOutput {
 struct BlockMaterial {
     base_color: vec4<f32>,
     overlay_color: vec4<f32>,
-    origin: vec3<i32>,
     flags: u32,
     alpha_cutoff: f32,
     animation_frames: u32,
@@ -152,6 +151,8 @@ var texture_array_sampler: sampler;
 var light_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4)
 var light_texture_sampler: sampler;
+@group(constants::MATERIAL_BIND_GROUP) @binding(5)
+var<storage, read> origin: vec3<i32>;
 
 @if(PREPASS_PIPELINE) {
 @group(0) @binding(1) var<uniform> globals: Globals;
@@ -186,7 +187,7 @@ fn fragment(
     let light = get_smooth_light(
         light_texture,
         light_texture_sampler,
-        material.origin,
+        origin,
         world_position.xyz,
         world_normal,
     );

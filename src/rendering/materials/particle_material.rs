@@ -39,7 +39,8 @@ pub struct ParticleMaterial {
     pub instances: Handle<ShaderBuffer>,
 
     /// The world's chunk origin
-    pub origin: IVec3,
+    #[storage(6, read_only)]
+    pub origin: Handle<ShaderBuffer>,
 
     /// How many textures the layers of the texture are split between, each particle picks one
     pub texture_count: u32,
@@ -122,7 +123,6 @@ impl Material for ParticleMaterial {
 
 #[derive(Clone, Default, ShaderType)]
 struct ParticleMaterialUniform {
-    origin: IVec3,
     texture_count: u32,
     random_uv: UVec2,
     billboard: u32,
@@ -135,7 +135,6 @@ struct ParticleMaterialUniform {
 impl From<&ParticleMaterial> for ParticleMaterialUniform {
     fn from(material: &ParticleMaterial) -> Self {
         Self {
-            origin: material.origin,
             texture_count: material.texture_count,
             random_uv: material.random_uv.unwrap_or(UVec2::ZERO),
             billboard: material.billboard as u32,

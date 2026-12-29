@@ -21,7 +21,6 @@ const BILLBOARD_VELOCITY: u32 = 2u;
 const BILLBOARD_HORIZONTAL: u32 = 3u;
 
 struct ParticleMaterialUniform {
-    origin: vec3<i32>,
     texture_count: u32,
     random_uv: vec2<u32>,
     billboard: u32,
@@ -52,6 +51,8 @@ var light_texture: texture_3d<f32>;
 var light_texture_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5)
 var<storage, read> instances: array<ParticleInstance>;
+@group(constants::MATERIAL_BIND_GROUP) @binding(6)
+var<storage, read> origin: vec3<i32>;
 
 struct VertexInput {
     @builtin(instance_index) instance_index: u32,
@@ -232,7 +233,7 @@ fn fragment(
         let light = get_light(
             light_texture,
             light_texture_sampler,
-            material.origin,
+            origin,
             in.world_position.xyz,
             vec3(0.0),
         );

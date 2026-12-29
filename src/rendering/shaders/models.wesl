@@ -34,7 +34,7 @@ var light_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(34)
 var light_texture_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(35)
-var<uniform> origin: vec3<i32>;
+var<storage, read> origin: vec3<i32>;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,

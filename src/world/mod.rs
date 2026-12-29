@@ -23,7 +23,9 @@ impl Plugin for WorldPlugin {
             .insert_resource(Origin(ChunkPosition::default()))
             .add_systems(
                 PostUpdate,
-                update_origin.run_if(in_state(GameState::Playing)),
+                update_origin
+                    .before(TransformSystems::Propagate)
+                    .run_if(in_state(GameState::Playing)),
             );
     }
 }

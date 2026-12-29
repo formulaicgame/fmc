@@ -5,7 +5,9 @@ use bevy::{
     pbr::{MaterialPipeline, MaterialPipelineKey},
     prelude::*,
     reflect::TypePath,
-    render::{render_asset::RenderAssets, render_resource::*, texture::GpuImage},
+    render::{
+        render_asset::RenderAssets, render_resource::*, storage::ShaderBuffer, texture::GpuImage,
+    },
     shader::ShaderRef,
 };
 
@@ -69,7 +71,8 @@ pub struct BlockMaterial {
     pub light_texture: Handle<Image>,
 
     /// The world's chunk origin
-    pub origin: IVec3,
+    #[storage(5, read_only)]
+    pub origin: Handle<ShaderBuffer>,
 }
 
 impl BlockMaterial {
@@ -105,7 +108,6 @@ pub struct BlockMaterialUniform {
     /// in between.
     pub base_color: Vec4,
     pub overlay_color: Vec4,
-    pub origin: IVec3,
     /// The [`StandardMaterialFlags`] accessible in the `wgsl` shader.
     pub flags: u32,
     /// When the alpha mode mask flag is set, any base color alpha above this cutoff means fully opaque,
@@ -207,7 +209,6 @@ impl AsBindGroupShaderType<BlockMaterialUniform> for BlockMaterial {
         BlockMaterialUniform {
             base_color: LinearRgba::from(self.base_color).to_vec4(),
             overlay_color: self.overlay_color.to_vec4(),
-            origin: self.origin,
             flags: flags.bits(),
             alpha_cutoff,
             animation_frames: self.animation_frames,

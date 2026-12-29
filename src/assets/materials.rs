@@ -12,12 +12,11 @@ use crate::{
     rendering::{
         light_texture::{LIGHT_TEXTURE, LightTexture},
         materials::{
-            BlockMaterial, ModelMaterial, ModelMaterialExtension, PARTICLE_INSTANCES,
-            ParticleMaterial,
+            BlockMaterial, ModelMaterial, ModelMaterialExtension, ORIGIN_BUFFER,
+            PARTICLE_INSTANCES, ParticleMaterial,
         },
     },
     settings::Settings,
-    world::Origin,
 };
 
 const MODEL_MATERIAL_PATH: &str = "server_assets/active/materials/model";
@@ -168,7 +167,6 @@ impl Transparency {
 pub fn load_materials(
     mut commands: Commands,
     net: Res<NetworkClient>,
-    origin: Res<Origin>,
     block_textures: Res<BlockTextures>,
     particle_textures: Res<ParticleTextures>,
     asset_server: Res<AssetServer>,
@@ -177,12 +175,7 @@ pub fn load_materials(
     mut model_material_assets: ResMut<Assets<ModelMaterial>>,
     mut particle_material_assets: ResMut<Assets<ParticleMaterial>>,
 ) {
-    match load_model_materials(
-        origin.as_ivec3(),
-        &mut model_material_assets,
-        &asset_server,
-        &block_textures,
-    ) {
+    match load_model_materials(&mut model_material_assets, &asset_server, &block_textures) {
         Ok(model_materials) => commands.insert_resource(model_materials),
         Err(e) => {
             net.disconnect(&e);
@@ -190,12 +183,7 @@ pub fn load_materials(
         }
     }
 
-    match load_block_materials(
-        origin.as_ivec3(),
-        &mut block_material_assets,
-        &asset_server,
-        &block_textures,
-    ) {
+    match load_block_materials(&mut block_material_assets, &asset_server, &block_textures) {
         Ok(block_materials) => commands.insert_resource(block_materials),
         Err(e) => {
             net.disconnect(&e);
@@ -203,12 +191,7 @@ pub fn load_materials(
         }
     }
 
-    match load_particle_materials(
-        origin.as_ivec3(),
-        &mut particle_material_assets,
-        &particle_textures,
-        &images,
-    ) {
+    match load_particle_materials(&mut particle_material_assets, &particle_textures, &images) {
         Ok(particle_materials) => commands.insert_resource(particle_materials),
         Err(e) => {
             net.disconnect(&e);
@@ -218,7 +201,6 @@ pub fn load_materials(
 }
 
 fn load_model_materials(
-    origin: IVec3,
     model_material_assets: &mut Assets<ModelMaterial>,
     asset_server: &AssetServer,
     block_textures: &BlockTextures,
@@ -318,7 +300,7 @@ fn load_model_materials(
             extension: ModelMaterialExtension {
                 block_textures: block_textures.handle.clone(),
                 light_texture: LIGHT_TEXTURE,
-                origin,
+                origin: ORIGIN_BUFFER,
             },
         });
 
@@ -334,7 +316,6 @@ fn load_model_materials(
 }
 
 fn load_particle_materials(
-    origin: IVec3,
     particle_material_assets: &mut Assets<ParticleMaterial>,
     particle_textures: &ParticleTextures,
     images: &Assets<Image>,
@@ -420,7 +401,7 @@ fn load_particle_materials(
             texture,
             light_texture: LIGHT_TEXTURE,
             instances: PARTICLE_INSTANCES,
-            origin,
+            origin: ORIGIN_BUFFER,
             texture_count: config.texture_count,
             random_uv: config.random_uv,
             billboard: config.billboard,
@@ -442,7 +423,6 @@ fn load_particle_materials(
 }
 
 fn load_block_materials(
-    origin: IVec3,
     block_material_assets: &mut Assets<BlockMaterial>,
     asset_server: &AssetServer,
     block_textures: &BlockTextures,
@@ -506,7 +486,7 @@ fn load_block_materials(
             texture_array: Some(block_textures.handle.clone()),
             animation_frames: config.animation_frames,
             light_texture: LIGHT_TEXTURE,
-            origin,
+            origin: ORIGIN_BUFFER,
         };
         let handle = block_material_assets.add(block_material);
 

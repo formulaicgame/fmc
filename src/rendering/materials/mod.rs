@@ -1,4 +1,8 @@
-use bevy::prelude::*;
+use bevy::{
+    asset::{AssetEventSystems, uuid_handle},
+    prelude::*,
+    render::storage::ShaderBuffer,
+};
 use fmc_protocol::messages;
 
 mod block_material;
@@ -13,17 +17,26 @@ pub use sky_material::SkyMaterial;
 
 use crate::{assets::Materials, world::Origin};
 
+pub const ORIGIN_BUFFER: Handle<ShaderBuffer> =
+    uuid_handle!("6d0c1f0e-52c7-4b1b-9a53-3f7e8c2d9b14");
+
 pub struct MaterialsPlugin;
 impl Plugin for MaterialsPlugin {
     fn build(&self, app: &mut App) {
+        app.world_mut()
+            .resource_mut::<Assets<ShaderBuffer>>()
+            .insert(&ORIGIN_BUFFER, ShaderBuffer::from(vec![0i32; 4]))
+            .unwrap();
+
         app.add_plugins(block_material::BlockMaterialPlugin)
             .add_plugins(sky_material::SkyMaterialPlugin)
             .add_plugins(particle_material::ParticleMaterialPlugin)
             .add_plugins(model_material::ModelMaterialPlugin);
         app.add_systems(
             PostUpdate,
-            update_material_origin
+            update_origin_buffer
                 .after(crate::world::update_origin)
+                .before(AssetEventSystems)
                 .run_if(resource_changed::<Origin>),
         );
         app.add_systems(
@@ -31,6 +44,13 @@ impl Plugin for MaterialsPlugin {
             update_materials.run_if(resource_exists::<Materials<BlockMaterial>>),
         );
     }
+}
+
+fn update_origin_buffer(origin: Res<Origin>, mut buffers: ResMut<Assets<ShaderBuffer>>) {
+    let mut buffer = buffers.get_mut(&ORIGIN_BUFFER).unwrap();
+    buffer.clear();
+    // Wgpu accepts 3 bytes, but some backends might not so we go 4
+    buffer.extend_from_slice(&origin.as_ivec3().extend(0).to_array());
 }
 
 fn update_materials(
@@ -56,24 +76,5 @@ fn update_materials(
                 material.overlay_color = LinearRgba::from_vec4(*color);
             }
         }
-    }
-}
-
-fn update_material_origin(
-    origin: Res<Origin>,
-    mut block_materials: ResMut<Assets<BlockMaterial>>,
-    mut model_materials: ResMut<Assets<ModelMaterial>>,
-    mut particle_materials: ResMut<Assets<ParticleMaterial>>,
-) {
-    for (_, material) in block_materials.iter_mut() {
-        material.origin = origin.as_ivec3();
-    }
-
-    for (_, material) in model_materials.iter_mut() {
-        material.extension.origin = origin.as_ivec3();
-    }
-
-    for (_, material) in particle_materials.iter_mut() {
-        material.origin = origin.as_ivec3();
     }
 }
