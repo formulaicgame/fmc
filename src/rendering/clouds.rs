@@ -110,7 +110,7 @@ impl Clouds {
 
         let cells = (distance as i32 / spacing) as usize;
 
-        let noise = fmc_noise::Noise::simplex(0.05).fbm(3, 0.5, 2.0);
+        let noise = fmc_noise::Noise::simplex(0.05, 0).fbm(3, 0.5, 2.0);
         let (samples, _, _) = noise.generate_2d(grid_x as f32, grid_z as f32, cells, cells);
 
         let mut clouds = Vec::with_capacity(cells * cells);

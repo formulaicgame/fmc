@@ -3179,9 +3179,9 @@ dependencies = [
 
 [[package]]
 name = "fmc_noise"
-version = "0.3.2"
+version = "0.4.0"
 source = "registry+https://github.com/rust-lang/crates.io-index"
-checksum = "f0982f34d28eaca83caf189ce7250e01165ca1523534a9102b61f66364490ef3"
+checksum = "4e4762317f2ebf49f40c3a1f9f65c81d185f8dac03231110327443dd55f1cbba"
 dependencies = [
  "fmc_noise_macros",
  "target-features",
