@@ -64,7 +64,7 @@
           rustToolchain =
             targets:
             let
-              channel = "nightly";
+              channel = "stable";
             in
             pkgs.rust-bin.${channel}.latest.default.override {
               inherit targets;

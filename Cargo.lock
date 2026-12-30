@@ -3153,7 +3153,6 @@ dependencies = [
  "clap",
  "crossbeam-channel",
  "dirs",
- "fmc_noise",
  "fmc_protocol",
  "junction",
  "nonmax",

@@ -51,7 +51,7 @@ use bevy::{
     },
 };
 use nonmax::NonMaxU32;
-use std::ops::Range;
+use std::{f32::consts::TAU, ops::Range};
 
 use crate::{
     assets::AssetState,
@@ -97,6 +97,37 @@ impl Clouds {
         return f32::from_bits((hash >> 9) | (127 << 23)) - 1.0;
     }
 
+    fn simplex(position: Vec2) -> f32 {
+        const SKEW: f32 = 0.36602540;
+        const UNSKEW: f32 = 0.21132487;
+
+        let cell = (position + SKEW * position.element_sum()).floor();
+        let from_cell = position - cell + UNSKEW * cell.element_sum();
+        let middle = if from_cell.x > from_cell.y {
+            Vec2::X
+        } else {
+            Vec2::Y
+        };
+
+        let mut sum = 0.0;
+        for corner in [Vec2::ZERO, middle, Vec2::ONE] {
+            let offset = from_cell - corner + UNSKEW * corner.element_sum();
+            let lattice = (cell + corner).as_ivec2();
+            let gradient = Vec2::from_angle(TAU * Self::hash(&[lattice.x, lattice.y]));
+            let falloff = (0.5 - offset.length_squared()).max(0.0);
+            sum += falloff.powi(4) * gradient.dot(offset);
+        }
+
+        return 99.2 * sum;
+    }
+
+    fn noise(position: Vec2) -> f32 {
+        return (4.0 * Self::simplex(position * 0.05)
+            + 2.0 * Self::simplex(position * 0.1 + 31.7)
+            + Self::simplex(position * 0.2 + 74.3))
+            / 7.0;
+    }
+
     fn generate(distance: f32, origin: IVec3) -> Vec<Transform> {
         // Spacing is in block units
         let spacing: i32 = 10;
@@ -110,14 +141,23 @@ impl Clouds {
 
         let cells = (distance as i32 / spacing) as usize;
 
-        let noise = fmc_noise::Noise::simplex(0.05, 0).fbm(3, 0.5, 2.0);
-        let (samples, _, _) = noise.generate_2d(grid_x as f32, grid_z as f32, cells, cells);
+        // TODO: Simplex is just inlined for now because fmc_noise needs rust nightly.
+        //       Doesn't work well with the long compile times and the github caches.
+        // let noise = fmc_noise::Noise::simplex(0.05, 0).fbm(3, 0.5, 2.0);
+        // let (samples, _, _) = noise.generate_2d(grid_x as f32, grid_z as f32, cells, cells);
 
         let mut clouds = Vec::with_capacity(cells * cells);
         for x in 0..cells {
             for z in 0..cells {
-                let noise = samples[x * cells + z];
+                let cell = IVec2::new(grid_x + x as i32, grid_z + z as i32);
 
+                // Uniformly remove ~50% of the clouds
+                let sparsity = 0.8;
+                if Self::hash(&[cell.x, cell.y]) <= sparsity {
+                    continue;
+                }
+
+                let noise = Self::noise(cell.as_vec2());
                 if noise < 0.0 {
                     continue;
                 }
@@ -127,12 +167,6 @@ impl Clouds {
                 let mut z_position =
                     (-distance / 2.0) + z as f32 * spacing as f32 - offset_z as f32;
                 let y_position = 60.0 + 32.0 * noise - origin.y as f32;
-
-                // Uniformly remove ~50% of the clouds
-                let sparsity = 0.8;
-                if Self::hash(&[grid_x + x as i32, grid_z + z as i32]) <= sparsity {
-                    continue;
-                }
 
                 // Offset for variety
                 let seed = noise.to_bits() as u64;

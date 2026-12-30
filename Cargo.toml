@@ -18,7 +18,6 @@ crossbeam.workspace = true
 rusqlite.workspace = true
 
 fmc_protocol = { workspace = true, features = ["bevy"] }
-fmc_noise.workspace = true
 
 bevy = { version = "0.20.1", default-features = false, features = ["default", "serialize", "file_watcher", "embedded_watcher"] }
 clap = { version = "4.6.1", features = ["derive"] }
