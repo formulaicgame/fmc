@@ -38,9 +38,9 @@ pub struct ParticleMaterial {
     #[storage(5, read_only)]
     pub instances: Handle<ShaderBuffer>,
 
-    /// The world's chunk origin
+    /// The world's chunk origin modulo the size of the light texture
     #[storage(6, read_only)]
-    pub origin: Handle<ShaderBuffer>,
+    pub light_origin: Handle<ShaderBuffer>,
 
     /// How many textures the layers of the texture are split between, each particle picks one
     pub texture_count: u32,

@@ -7,15 +7,16 @@ const VOID_COLOR: vec3<f32> = vec3<f32>(0.0003, 0.0005, 0.0012);
 const OVERCAST_COLOR: vec3<f32> = vec3<f32>(0.45, 0.47, 0.5);
 const ATMOSPHERIC_FOG_END: f32 = 128.0;
 
+// The light level at a block position.
 fn get_light(
     light_texture: texture_3d<f32>,
     _light_texture_sampler: sampler,
-    origin: vec3<i32>,
+    light_origin: vec3<i32>,
     world_position: vec3<f32>,
     normal: vec3<f32>,
 ) -> f32 {
-    let block_position = vec3<i32>(floor(world_position + normal * 0.01)) + origin;
-    return light_level_to_brightness(load_light(light_texture, block_position).xy);
+    let cell = light_cell(light_origin, world_position + normal * 0.01);
+    return light_level_to_brightness(load_light(light_texture, cell).xy);
 }
 
 fn light_level_to_brightness(light_level: vec2<f32>) -> f32 {
@@ -30,29 +31,32 @@ struct Light {
     ambient_occlusion: f32,
 };
 
+// Blends the light of the 3x3 blocks in front of the face and applies ao.
 fn get_smooth_light(
     light_texture: texture_3d<f32>,
     light_texture_sampler: sampler,
-    origin: vec3<i32>,
+    light_origin: vec3<i32>,
     world_position: vec3<f32>,
     world_normal: vec3<f32>,
 ) -> Light {
     let is_axis_aligned = max(max(abs(world_normal.x), abs(world_normal.y)), abs(world_normal.z)) >= 0.99;
     if !is_axis_aligned {
-        return Light(get_light(light_texture, light_texture_sampler, origin, world_position, world_normal), 1.0);
+        return Light(get_light(light_texture, light_texture_sampler, light_origin, world_position, world_normal), 1.0);
     }
 
     let normal = round(world_normal);
     let axis = abs(normal);
+
+    // Nudged off the surface, into the block that lights it
     let position = world_position + normal * 0.01;
-    let block_position = floor(position);
-    let in_block = position - block_position;
+    let cell = light_cell(light_origin, position);
+    let in_block = fract(position);
+
+    // The two directions along the face
     let u_axis = axis.yzx;
     let v_axis = axis.zxy;
     let u = dot(in_block, u_axis);
     let v = dot(in_block, v_axis);
-
-    let cell = vec3<i32>(block_position) + origin;
     let du = vec3<i32>(u_axis);
     let dv = vec3<i32>(v_axis);
 
@@ -79,6 +83,8 @@ fn get_smooth_light(
     return Light(light_level_to_brightness(light.xy), ambient_occlusion);
 }
 
+// Average of the lit blocks touching a corner, z is how many of the 3 neighbours are lit.
+// The diagonal is ignored if both sides are dark so light doesn't leak through corners.
 fn corner_light(center: vec3<f32>, side1: vec3<f32>, side2: vec3<f32>, diagonal: vec3<f32>) -> vec3<f32> {
     let sum = center + side1 + side2 + diagonal * max(side1.z, side2.z);
     return vec3<f32>(sum.xy / max(sum.z, 1.0), max(sum.z - 1.0, 0.0));
@@ -119,15 +125,19 @@ fn sun_angle() -> f32 {
     return lights.ambient_color.r;
 }
 
-// WGSL's `%` is the truncated remainder, so it keeps the sign of the dividend. This folds the
-// result back into 0..modulus, matching Rust's rem_euclid, so negative positions wrap.
-fn rem_euclid(value: vec3<i32>, modulus: vec3<i32>) -> vec3<i32> {
-    return (value % modulus + modulus) % modulus;
+// Where the light of the block at the position is stored. Can be outside the
+// light texture, it will be corrected.
+fn light_cell(light_origin: vec3<i32>, position: vec3<f32>) -> vec3<i32> {
+    return vec3<i32>(floor(position)) + light_origin;
 }
 
-fn load_light(light_texture: texture_3d<f32>, block_position: vec3<i32>) -> vec3<f32> {
+// x: sunlight, y: artificial light, z: 1 if there is any light(solid blocks don't have any)
+fn load_light(light_texture: texture_3d<f32>, cell: vec3<i32>) -> vec3<f32> {
     let texture_size = vec3<i32>(textureDimensions(light_texture));
-    let texel = textureLoad(light_texture, rem_euclid(block_position, texture_size), 0);
+    var texel_position = cell;
+    texel_position = select(texel_position, texel_position - texture_size, cell >= texture_size);
+    texel_position = select(texel_position, texel_position + texture_size, cell < vec3<i32>(0));
+    let texel = textureLoad(light_texture, texel_position, 0);
     let light = u32(round(texel.r * 255.0));
     return vec3<f32>(f32(light >> 4u), f32(light & 15u), f32(light != 0u));
 }

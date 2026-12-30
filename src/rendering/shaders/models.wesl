@@ -34,7 +34,7 @@ var light_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(34)
 var light_texture_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(35)
-var<storage, read> origin: vec3<i32>;
+var<storage, read> light_origin: vec3<i32>;
 
 struct Vertex {
     @builtin(instance_index) instance_index: u32,
@@ -214,7 +214,7 @@ fn fragment(in: VertexOutput) -> @location(0) vec4<f32> {
     let light = get_smooth_light(
         light_texture,
         light_texture_sampler,
-        origin,
+        light_origin,
         in.world_position.xyz,
         vec3<f32>(0.0, 1.0, 0.0),
     );

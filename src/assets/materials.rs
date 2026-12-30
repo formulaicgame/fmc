@@ -12,7 +12,7 @@ use crate::{
     rendering::{
         light_texture::{LIGHT_TEXTURE, LightTexture},
         materials::{
-            BlockMaterial, ModelMaterial, ModelMaterialExtension, ORIGIN_BUFFER,
+            BlockMaterial, LIGHT_ORIGIN_BUFFER, ModelMaterial, ModelMaterialExtension,
             PARTICLE_INSTANCES, ParticleMaterial,
         },
     },
@@ -300,7 +300,7 @@ fn load_model_materials(
             extension: ModelMaterialExtension {
                 block_textures: block_textures.handle.clone(),
                 light_texture: LIGHT_TEXTURE,
-                origin: ORIGIN_BUFFER,
+                light_origin: LIGHT_ORIGIN_BUFFER,
             },
         });
 
@@ -401,7 +401,7 @@ fn load_particle_materials(
             texture,
             light_texture: LIGHT_TEXTURE,
             instances: PARTICLE_INSTANCES,
-            origin: ORIGIN_BUFFER,
+            light_origin: LIGHT_ORIGIN_BUFFER,
             texture_count: config.texture_count,
             random_uv: config.random_uv,
             billboard: config.billboard,
@@ -486,7 +486,7 @@ fn load_block_materials(
             texture_array: Some(block_textures.handle.clone()),
             animation_frames: config.animation_frames,
             light_texture: LIGHT_TEXTURE,
-            origin: ORIGIN_BUFFER,
+            light_origin: LIGHT_ORIGIN_BUFFER,
         };
         let handle = block_material_assets.add(block_material);
 

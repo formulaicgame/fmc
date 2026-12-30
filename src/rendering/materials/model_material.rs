@@ -9,7 +9,7 @@ use bevy::{
 
 use std::collections::HashMap;
 
-use super::ORIGIN_BUFFER;
+use super::LIGHT_ORIGIN_BUFFER;
 use crate::{
     assets::BlockTextures, game_state::GameState, rendering::light_texture::LIGHT_TEXTURE,
 };
@@ -61,7 +61,7 @@ fn replace_standard_material(
                 extension: ModelMaterialExtension {
                     block_textures: block_textures.handle.clone(),
                     light_texture: LIGHT_TEXTURE,
-                    origin: ORIGIN_BUFFER,
+                    light_origin: LIGHT_ORIGIN_BUFFER,
                 },
             });
             model_materials.insert(standard_handle.0.clone(), model_material.clone());
@@ -86,8 +86,9 @@ pub struct ModelMaterialExtension {
     #[sampler(34)]
     pub light_texture: Handle<Image>,
 
+    /// The world's chunk origin modulo the size of the light texture
     #[storage(35, read_only)]
-    pub origin: Handle<ShaderBuffer>,
+    pub light_origin: Handle<ShaderBuffer>,
 }
 
 impl ModelMaterialExtension {

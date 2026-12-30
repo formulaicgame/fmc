@@ -2,7 +2,7 @@ use bevy::{
     asset::Handle,
     image::Image,
     mesh::{MeshVertexAttribute, MeshVertexBufferLayoutRef},
-    pbr::{MaterialPipeline, MaterialPipelineKey},
+    pbr::{MaterialPipeline, MaterialPipelineKey, MeshPipelineKey},
     prelude::*,
     reflect::TypePath,
     render::{
@@ -70,9 +70,9 @@ pub struct BlockMaterial {
     #[sampler(4)]
     pub light_texture: Handle<Image>,
 
-    /// The world's chunk origin
+    /// The world's chunk origin modulo the size of the light texture
     #[storage(5, read_only)]
-    pub origin: Handle<ShaderBuffer>,
+    pub light_origin: Handle<ShaderBuffer>,
 }
 
 impl BlockMaterial {
@@ -150,8 +150,25 @@ impl Material for BlockMaterial {
 
         descriptor.primitive.cull_mode = key.bind_group_data.cull_mode;
 
+        let is_prepass = descriptor
+            .vertex
+            .shader_defs
+            .contains(&"PREPASS_PIPELINE".into());
+        // I think all cameras have this, but just in case one without is added
+        let has_prepass = key.mesh_key.contains(MeshPipelineKey::DEPTH_PREPASS);
+        let is_masked = key.mesh_key.contains(MeshPipelineKey::MAY_DISCARD);
+
         if let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
             depth_stencil.bias.constant = key.bind_group_data.depth_bias;
+
+            // We have a lot of masked geometry. depth_compare is by default GreaterEqual. Since the
+            // holes in masked geometry are in front of what the depth prepass stores, they won't
+            // get culled. Then it runs the fragment shader, and discards all the work. When looking
+            // at something like tree leaves this is ~2x the draw cost.
+            if !is_prepass && has_prepass && is_masked {
+                depth_stencil.depth_compare = Some(CompareFunction::Equal);
+                depth_stencil.depth_write_enabled = Some(false);
+            }
         }
 
         return Ok(());

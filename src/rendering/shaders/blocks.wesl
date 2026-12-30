@@ -38,7 +38,9 @@ struct Vertex {
 };
 
 struct VertexOutput {
-    @builtin(position) position: vec4<f32>,
+    // @invariant: The masked materials use Equal depth test on the prepass, so both passes must
+    // compute the same position.
+    @builtin(position) @invariant position: vec4<f32>,
     @location(0) world_position: vec4<f32>,
     @location(1) world_normal: vec3<f32>,
     @location(2) uv: vec2<f32>,
@@ -152,7 +154,7 @@ var light_texture: texture_3d<f32>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(4)
 var light_texture_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5)
-var<storage, read> origin: vec3<i32>;
+var<storage, read> light_origin: vec3<i32>;
 
 @if(PREPASS_PIPELINE) {
 @group(0) @binding(1) var<uniform> globals: Globals;
@@ -187,7 +189,7 @@ fn fragment(
     let light = get_smooth_light(
         light_texture,
         light_texture_sampler,
-        origin,
+        light_origin,
         world_position.xyz,
         world_normal,
     );

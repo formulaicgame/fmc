@@ -52,7 +52,7 @@ var light_texture_sampler: sampler;
 @group(constants::MATERIAL_BIND_GROUP) @binding(5)
 var<storage, read> instances: array<ParticleInstance>;
 @group(constants::MATERIAL_BIND_GROUP) @binding(6)
-var<storage, read> origin: vec3<i32>;
+var<storage, read> light_origin: vec3<i32>;
 
 struct VertexInput {
     @builtin(instance_index) instance_index: u32,
@@ -233,7 +233,7 @@ fn fragment(
         let light = get_light(
             light_texture,
             light_texture_sampler,
-            origin,
+            light_origin,
             in.world_position.xyz,
             vec3(0.0),
         );
