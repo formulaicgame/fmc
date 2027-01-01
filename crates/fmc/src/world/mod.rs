@@ -33,7 +33,7 @@ pub use chunk_manager::{
     ChunkLoadEvent, ChunkSubscriptionEvent, ChunkSubscriptions, ChunkUnloadEvent,
 };
 pub use map::WorldMap;
-pub use terrain_generation::{Surface, TerrainFeature, TerrainGenerator};
+pub use terrain_generation::{Surface, TerrainGenerator};
 
 pub struct WorldPlugin;
 impl Plugin for WorldPlugin {

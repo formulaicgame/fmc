@@ -406,66 +406,6 @@ fn handle_chunk_loading_tasks(
                 position: new_chunk_position,
             });
 
-            // TODO: This is horrible, negates the benefit of doing it async, and will bottleneck.
-            // Feature generation and application must be done entirely inside the generation task.
-            // It was done like this because placing blocks from features generated in other chunks
-            // means we need to know where those features were generated. Feature placement is of
-            // course dependent on the terrain, so we would need to generate adjacent chunks in
-            // order to know, which is prohibitively expensive.
-            for adjacent_chunk_position in new_chunk_position.neighbourhood() {
-                if adjacent_chunk_position == new_chunk_position {
-                    continue;
-                }
-
-                let chunk = match world_map.get_chunk_mut(&adjacent_chunk_position) {
-                    Some(c) => c,
-                    // x,y,z = 0, ignored here
-                    None => continue,
-                };
-
-                // Since we need mutable access to all chunks to apply terrain features we
-                // need to temporarily remove them to satisfy the borrow checker.
-                let terrain_features =
-                    std::mem::replace(&mut chunk.terrain_features, Vec::default());
-
-                for terrain_feature in terrain_features.iter() {
-                    if !terrain_feature.applies_to_chunk(&new_chunk_position)
-                        || terrain_feature.fits_in_chunk(new_chunk_position)
-                    {
-                        // Skip if the feature doesn't apply to the generated chunk or if
-                        // it is one of the features that fit within the chunk and has thus
-                        // already been placed.
-                        continue;
-                    }
-
-                    for (chunk_position, blocks) in
-                        terrain_feature.apply_edge_feature(&mut world_map)
-                    {
-                        if chunk_position == new_chunk_position {
-                            // No need to send a block updates for the new chunk as it
-                            // hasn't been sent yet.
-                            continue;
-                        }
-
-                        if let Some(subscribers) =
-                            chunk_subscriptions.get_subscribers(&chunk_position)
-                        {
-                            net.send_many(
-                                subscribers,
-                                messages::BlockUpdates {
-                                    chunk_position: *chunk_position,
-                                    blocks,
-                                },
-                            );
-                        }
-                    }
-                }
-
-                // And we move the terrain features back
-                let chunk = world_map.get_chunk_mut(&adjacent_chunk_position).unwrap();
-                chunk.terrain_features = terrain_features;
-            }
-
             let chunk = world_map.get_chunk_mut(&new_chunk_position).unwrap();
 
             let blocks = BlockRegistry::get();

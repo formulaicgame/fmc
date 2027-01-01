@@ -1,6 +1,6 @@
 use crate::bevy::math::DVec3;
 use crate::bevy::prelude::*;
-use std::collections::{HashMap, HashSet};
+use std::collections::HashMap;
 use std::ops::{Add, Index, IndexMut, Sub};
 use std::sync::Arc;
 
@@ -11,18 +11,12 @@ use crate::{
     random,
 };
 
-use super::terrain_generation::{TerrainFeature, TerrainGenerator};
+use super::terrain_generation::TerrainGenerator;
 
 // XXX: block_state is used by the database to mark uniform chunks by setting it to
 // u16::MAX(an otherwise invalid state).
 #[derive(Default)]
 pub struct Chunk {
-    // All blocks that have been changed in the chunk. These are kept in memory at runtime to allow
-    // applying neighbour chunk's terrain features without overwriting.
-    pub changed_blocks: HashSet<usize>,
-    // This stores the edge features of the chunk + the features that contain bounding boxes that
-    // need to be checked against when applying edge features.
-    pub terrain_features: Vec<TerrainFeature>,
     // Blocks are stored as an array. To access a block at the coordinate x,y,z
     // the formula x * Chunk::SIZE^2 + z * Chunk::SIZE + y is used.
     pub blocks: Vec<BlockId>,
@@ -52,7 +46,6 @@ impl Chunk {
 
         let delta_blocks = database.load_chunk_blocks(&chunk_position);
         for (index, (block_id, maybe_block_state, maybe_block_data)) in delta_blocks {
-            chunk.changed_blocks.insert(index);
             chunk[index] = block_id;
             if let Some(block_state) = maybe_block_state {
                 chunk.block_state.insert(index, block_state.as_u16());
