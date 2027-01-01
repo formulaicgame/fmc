@@ -93,6 +93,19 @@ impl Material for ParticleMaterial {
             Mesh::ATTRIBUTE_UV_0.at_shader_location(1),
         ])?];
 
+        let is_prepass = descriptor
+            .vertex
+            .shader_defs
+            .contains(&"PREPASS_PIPELINE".into());
+
+        // TODO: For some reason some particles fail the depth test when billboarded with
+        // Billboard::Camera on Metal. Doesn't seems to be math optimizations. I tried to mark the
+        // position as @invariant. A corner of a quad here and there just gets the wrong depth.
+        // Could also fix this in shader by just applying the same depth to all corners.
+        if !is_prepass && let Some(depth_stencil) = descriptor.depth_stencil.as_mut() {
+            depth_stencil.bias.constant = 16;
+        }
+
         Ok(())
     }
 
