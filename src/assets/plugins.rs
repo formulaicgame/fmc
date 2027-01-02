@@ -294,6 +294,16 @@ mod wit {
     // maybe the foreign type constraint?
     use self::fmc::api::math::*;
 
+    impl From<self::fmc::api::ui::Val> for bevy::ui::Val {
+        fn from(value: self::fmc::api::ui::Val) -> Self {
+            match value {
+                self::fmc::api::ui::Val::Auto => Self::Auto,
+                self::fmc::api::ui::Val::Px(px) => Self::Px(px),
+                self::fmc::api::ui::Val::Percent(percent) => Self::Percent(percent),
+            }
+        }
+    }
+
     impl From<bevy::math::Vec2> for Vec2 {
         fn from(value: bevy::math::Vec2) -> Self {
             Vec2 {
@@ -1029,6 +1039,26 @@ impl wit::fmc::api::ui::Host for WasmState {
             scale: Vec2::new(transform.scale.x, transform.scale.y),
             rotation: Rot2::radians(transform.rotation),
         });
+    }
+
+    fn set_width(&mut self, node: u64, width: wit::fmc::api::ui::Val) {
+        let Some(entity) = self.node(node) else {
+            return;
+        };
+
+        if let Some(mut node) = self.world().get_mut::<Node>(entity) {
+            node.width = width.into();
+        }
+    }
+
+    fn set_height(&mut self, node: u64, height: wit::fmc::api::ui::Val) {
+        let Some(entity) = self.node(node) else {
+            return;
+        };
+
+        if let Some(mut node) = self.world().get_mut::<Node>(entity) {
+            node.height = height.into();
+        }
     }
 
     fn open(&mut self, interface_name: String) {

@@ -115,6 +115,12 @@ interface ui {
         rotation: f32
     }
 
+    variant val {
+        auto,
+        px(f32),
+        percent(f32)
+    }
+
     get: func(path: string) -> option<node>;
     find: func(parent: node, path: string) -> option<node>;
     spawn: func(parent: node, template: string) -> option<node>;
@@ -125,6 +131,8 @@ interface ui {
     set-image: func(node: node, path: option<string>);
     set-color: func(node: node, color: color);
     set-transform: func(node: node, transform: node-transform);
+    set-width: func(node: node, width: val);
+    set-height: func(node: node, height: val);
 
     open: func(interface-name: string);
     close: func(interface-name: string);
