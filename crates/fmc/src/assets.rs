@@ -15,7 +15,6 @@ impl Plugin for AssetPlugin {
             PreStartup,
             (
                 AssetSet::Models,
-                AssetSet::Items,
                 AssetSet::ParticleEffects,
                 AssetSet::Blocks,
             )
@@ -28,7 +27,6 @@ impl Plugin for AssetPlugin {
 #[derive(SystemSet, Debug, Hash, PartialEq, Eq, Clone)]
 pub enum AssetSet {
     Models,
-    Items,
     Blocks,
     ParticleEffects,
 }

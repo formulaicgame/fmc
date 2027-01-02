@@ -7,8 +7,6 @@ pub mod commands;
 pub mod contact;
 /// Database connection management
 pub mod database;
-/// The game's items.
-pub mod items;
 /// The game's models.
 pub mod models;
 pub mod networking;
@@ -69,7 +67,7 @@ use bevy_app::{PluginGroup, PluginGroupBuilder};
 ///     App::new()
 ///         .add_plugins(DefaultPlugins
 ///             .build()
-///             .disable::<fmc::items::ItemPlugin>()
+///             .disable::<fmc::particles::ParticlePlugin>()
 ///         );
 /// }
 /// ```
@@ -107,7 +105,6 @@ impl PluginGroup for DefaultPlugins {
             .add(plugins::PluginMessageRouterPlugin)
             .add(world::WorldPlugin)
             .add(blocks::BlockPlugin)
-            .add(items::ItemPlugin)
             .add(visibility::VisibilityPlugin)
             .add(models::ModelPlugin)
             .add(particles::ParticlePlugin)

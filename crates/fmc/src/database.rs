@@ -7,7 +7,6 @@ use crate::bevy::prelude::*;
 
 use crate::{
     blocks::{BlockData, BlockId, BlockState},
-    items::ItemId,
     world::chunk::Chunk,
 };
 
@@ -102,7 +101,6 @@ impl Database {
     fn build(&self) {
         self.create_tables();
         self.save_block_ids();
-        self.save_items();
         self.save_models();
     }
 
@@ -111,7 +109,6 @@ impl Database {
 
         //conn.execute("drop table if exists blocks", []).unwrap();
         conn.execute("drop table if exists block_ids", []).unwrap();
-        conn.execute("drop table if exists item_ids", []).unwrap();
         conn.execute("drop table if exists model_ids", []).unwrap();
         //conn.execute("drop table if exists players", []).unwrap();
         //conn.execute("drop table if exists storage", []).unwrap();
@@ -140,15 +137,6 @@ impl Database {
             [],
         )
         .expect("Could not create 'block_ids' table");
-
-        conn.execute(
-            "create table if not exists item_ids (
-                id INTEGER PRIMARY KEY,
-                name TEXT NOT NULL UNIQUE
-                )",
-            [],
-        )
-        .expect("Could not create 'item_ids' table");
 
         conn.execute(
             "create table if not exists model_ids (
@@ -541,61 +529,6 @@ impl Database {
         let mut blocks = HashMap::new();
         while let Some(row) = rows.next().unwrap() {
             blocks.insert(row.get(1).unwrap(), blocks.len() as BlockId);
-        }
-
-        return blocks;
-    }
-
-    fn save_items(&self) {
-        let mut item_names = Vec::new();
-
-        let directory = std::fs::read_dir(crate::items::ITEM_CONFIG_PATH).expect(
-            "Could not read files from item configuration directory, make sure it is present.\n",
-        );
-
-        for dir_entry in directory {
-            let file_path = match dir_entry {
-                Ok(d) => d.path(),
-                Err(e) => panic!(
-                    "Failed to read the filename of a block config, Error: {}",
-                    e
-                ),
-            };
-
-            item_names.push(
-                file_path
-                    .file_stem()
-                    .unwrap()
-                    .to_str()
-                    .unwrap()
-                    .to_lowercase(),
-            );
-        }
-
-        let mut conn = self.get_write_connection();
-        let tx = conn.transaction().unwrap();
-
-        let mut stmt = tx
-            .prepare("INSERT INTO item_ids (name) VALUES (?)")
-            .unwrap();
-
-        for name in item_names {
-            stmt.execute(rusqlite::params![name]).unwrap();
-        }
-
-        stmt.finalize().unwrap();
-        tx.commit()
-            .expect("Failed to save item ids to the database");
-    }
-
-    pub fn load_item_ids(&self) -> HashMap<String, ItemId> {
-        let conn = self.get_read_connection();
-        let mut stmt = conn.prepare("SELECT * FROM item_ids").unwrap();
-        let mut rows = stmt.query([]).unwrap();
-
-        let mut blocks = HashMap::new();
-        while let Some(row) = rows.next().unwrap() {
-            blocks.insert(row.get(1).unwrap(), row.get(0).unwrap());
         }
 
         return blocks;
